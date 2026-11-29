@@ -423,10 +423,21 @@ sola instancia:
 
 ```powershell
 docker stop tournament_api
+docker compose -f docker-compose.scale.yml up -d --build
 ```
 
-```powershell
-docker compose -f docker-compose.scale.yml up -d --build
+En Fedora con Podman, configura primero `~/.config/containers/containers.conf` (ver
+[levantar-desde-cero.md](levantar-desde-cero.md) sección 3). Traefik necesita leer el socket de
+Podman en lugar del de Docker Desktop:
+
+```bash
+# podman update solo acepta un contenedor por llamada:
+podman update --cpus 0.1 tournament_api
+podman update --cpus 0.1 tournament_db
+
+podman stop tournament_api
+DOCKER_SOCK=/run/user/$(id -u)/podman/podman.sock \
+  podman compose -f docker-compose.scale.yml up -d --build
 ```
 
 Para que Locust le pegue a Traefik en lugar de a `tournament_api` (en Git Bash):
@@ -435,14 +446,25 @@ Para que Locust le pegue a Traefik en lugar de a `tournament_api` (en Git Bash):
 API_HOST=http://traefik:8080 STRESS_CSV=r3b/stress docker compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d --force-recreate locust locust-worker
 ```
 
+En Fedora con Podman:
+
+```bash
+API_HOST=http://traefik:8080 STRESS_CSV=r3b/stress \
+  podman compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d --force-recreate locust locust-worker
+```
+
 Para volver a una sola instancia:
 
 ```powershell
 docker compose -f docker-compose.scale.yml down
+docker start tournament_api
 ```
 
-```powershell
-docker start tournament_api
+En Fedora:
+
+```bash
+podman compose -f docker-compose.scale.yml down
+podman start tournament_api
 ```
 
 ### Apagar el monitoreo

@@ -5,7 +5,8 @@
 #   docker compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d
 #
 # Con Podman (Fedora WSL):
-#   podman update --cpus 0.1 tournament_api tournament_db
+#   podman update --cpus 0.1 tournament_api   # solo un contenedor por llamada
+#   podman update --cpus 0.1 tournament_db
 #   podman compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d
 #
 # La prueba arranca sola. Locust: http://localhost:8089 · resultados CSV en loadtest/resultados/

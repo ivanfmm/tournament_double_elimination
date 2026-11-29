@@ -60,9 +60,23 @@ docker compose -f docker-compose.yml up -d --build
 En Fedora con Podman:
 
 ```bash
+# Primera vez: instalar podman-compose y configurarlo como proveedor de compose
+sudo dnf install -y podman-compose
+
+# Añadir la sección [engine] a ~/.config/containers/containers.conf
+# (crea el archivo si no existe; la sección [network] puede ya estar)
+cat >> ~/.config/containers/containers.conf << 'EOF'
+
+[engine]
+compose_providers = ["podman-compose"]
+compose_warning_logs = false
+EOF
+
+# Verificar que ya no usa el plugin de Docker Desktop:
+podman compose version   # debe mostrar "podman-compose version X.Y"
+
+# Levantar:
 podman compose -f docker-compose.yml up -d --build
-# o, si no tienes el plugin:
-podman-compose -f docker-compose.yml up -d --build
 ```
 
 Qué pasa la primera vez:
