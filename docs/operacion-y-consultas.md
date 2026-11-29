@@ -27,6 +27,11 @@ Ver logs de la API en vivo (Ctrl+C para salir):
 docker logs -f tournament_api
 ```
 
+> En `appsettings.json` los logs de `Microsoft.EntityFrameworkCore` y `Microsoft.AspNetCore.Diagnostics`
+> están en `Critical` para que cada error se loguee una sola vez (lo hace `GlobalExceptionHandler`).
+> Para depurar y ver el SQL que manda EF, súbelos a `Information`, por ejemplo con
+> `Logging__LogLevel__Microsoft.EntityFrameworkCore=Information` en el `environment` de `tournament_api`.
+
 Si cambiaste código C#, reconstruye solo la API:
 
 ```powershell
@@ -409,6 +414,36 @@ curl.exe -X POST http://localhost:8089/stop
 > Los datos de la prueba de carga se guardan en la misma base. Locust borra lo que crea, pero
 > como el borrado es lógico las filas se quedan con `deleted_at`. Las consultas de la sección 4
 > ya filtran `deleted_at IS NULL`.
+
+### Varias réplicas de la API (Resultado 3)
+
+`docker-compose.scale.yml` levanta 3 réplicas de la API (0.1 núcleos cada una) detrás de Traefik,
+en http://localhost:8082. Prometheus encuentra cada réplica por DNS. Primero se detiene la API de una
+sola instancia:
+
+```powershell
+docker stop tournament_api
+```
+
+```powershell
+docker compose -f docker-compose.scale.yml up -d --build
+```
+
+Para que Locust le pegue a Traefik en lugar de a `tournament_api` (en Git Bash):
+
+```bash
+API_HOST=http://traefik:8080 STRESS_CSV=r3b/stress docker compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d --force-recreate locust locust-worker
+```
+
+Para volver a una sola instancia:
+
+```powershell
+docker compose -f docker-compose.scale.yml down
+```
+
+```powershell
+docker start tournament_api
+```
 
 ### Apagar el monitoreo
 

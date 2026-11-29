@@ -7,4 +7,8 @@ public interface ITournamentRepository : IRepository<Tournament>
     Task<IReadOnlyList<Tournament>> GetPageAsync(int skip, int take);
     Task<Tournament?> GetByIdWithDetailsAsync(string id);
     Task<bool> ExistsByNameAsync(string name);
+
+    // Candado por torneo en la base (SELECT ... FOR UPDATE): dura hasta que termina la
+    // transacción, así que tiene que llamarse dentro de ITransactionRunner.
+    Task LockAsync(string id);
 }

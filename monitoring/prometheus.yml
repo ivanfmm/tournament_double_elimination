@@ -8,10 +8,15 @@ scrape_configs:
   # API: prometheus-net expone /metrics (peticiones, latencias, CPU, memoria, GC)
   # en un puerto aparte (Metrics__Port=9091 en docker-compose.yml). No cambies el nombre
   # del job: el dashboard de Grafana filtra por job="tournaments-api".
+  # Por DNS y no con un target fijo: así se lee la instancia única (tournament_api) o
+  # cada réplica de docker-compose.scale.yml (tournament_api_replica), la que esté arriba.
   - job_name: tournaments-api
     metrics_path: /metrics
-    static_configs:
-      - targets: ["tournament_api:9091"]
+    dns_sd_configs:
+      - names: ["tournament_api", "tournament_api_replica"]
+        type: A
+        port: 9091
+        refresh_interval: 15s
 
   # Postgres a través de postgres-exporter (conexiones, transacciones, tamaño)
   - job_name: postgres

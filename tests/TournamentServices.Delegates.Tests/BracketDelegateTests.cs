@@ -153,6 +153,20 @@ public class BracketDelegateTests
     }
 
     [Fact]
+    public async Task StartAsync_TomaElCandadoDelTorneoAntesDeLeerlo()
+    {
+        var tournament = Given32TeamTournament();
+        var orden = new List<string>();
+        _tournamentRepoMock.Setup(r => r.LockAsync("t-1")).Callback(() => orden.Add("lock")).Returns(Task.CompletedTask);
+        _tournamentRepoMock.Setup(r => r.GetByIdAsync("t-1")).Callback(() => orden.Add("get")).ReturnsAsync(tournament);
+
+        await _delegate.StartAsync("t-1");
+
+        Assert.Equal("lock", orden.First());
+        _tournamentRepoMock.Verify(r => r.LockAsync("t-1"), Times.Once);
+    }
+
+    [Fact]
     public async Task StartAsync_NotDoubleElimination_ThrowsBusinessRuleException()
     {
         Given32TeamTournament(type: TournamentType.RoundRobin);

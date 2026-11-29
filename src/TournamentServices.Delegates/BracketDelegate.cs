@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using TournamentServices.Domain;
 using TournamentServices.Domain.Brackets;
 using TournamentServices.Domain.Enums;
@@ -11,10 +10,11 @@ namespace TournamentServices.Delegates;
 // se guarda el orden sorteado (Tournament.SeededTeamIds) y los resultados
 // (Match.ResultOrder), y en cada peticion se reconstruye con Replay.
 //
-// Concurrencia: las operaciones de un mismo torneo se ejecutan de una en una
-// (candado por torneo). Esto basta con UNA instancia de la API; con varias
-// instancias haria falta un candado en la base (SELECT ... FOR UPDATE).
-// Los indices unicos de bracket_key y result_order son la red de seguridad.
+// Concurrencia: las operaciones de un mismo torneo se ejecutan de una en una con
+// un candado en la base (SELECT ... FOR UPDATE sobre la fila del torneo). Antes era
+// un SemaphoreSlim en memoria, que solo servía con UNA instancia de la API; el de la
+// base funciona con varias réplicas. Los indices unicos de bracket_key y
+// result_order siguen como red de seguridad.
 //
 // Transaccion: /start y el reporte de marcador guardan en varios pasos (partidos,
 // marcador, torneo). Cada uno corre completo dentro de ITransactionRunner, asi que si
@@ -28,15 +28,12 @@ public class BracketDelegate(
     ITeamSeeder seeder,
     ITransactionRunner transactionRunner) : IBracketDelegate
 {
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Locks = new();
-
     public Task<Tournament> StartAsync(string tournamentId)
-        => WithTournamentLockAsync(tournamentId,
-            () => transactionRunner.RunAsync(() => StartCoreAsync(tournamentId)));
+        => InTournamentLockAsync(tournamentId, () => StartCoreAsync(tournamentId));
 
     public Task<Match> ReportScoreAsync(string tournamentId, string matchId, int homeTeamScore, int visitorTeamScore)
-        => WithTournamentLockAsync(tournamentId,
-            () => transactionRunner.RunAsync(() => ReportScoreCoreAsync(tournamentId, matchId, homeTeamScore, visitorTeamScore)));
+        => InTournamentLockAsync(tournamentId,
+            () => ReportScoreCoreAsync(tournamentId, matchId, homeTeamScore, visitorTeamScore));
 
     private async Task<Tournament> StartCoreAsync(string tournamentId)
     {
@@ -162,19 +159,13 @@ public class BracketDelegate(
         }
     }
 
-    private static async Task<T> WithTournamentLockAsync<T>(string tournamentId, Func<Task<T>> work)
-    {
-        var gate = Locks.GetOrAdd(tournamentId, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync();
-        try
+    // Una transacción que primero toma el candado del torneo; se libera en el COMMIT.
+    private Task<T> InTournamentLockAsync<T>(string tournamentId, Func<Task<T>> work)
+        => transactionRunner.RunAsync(async () =>
         {
+            await tournamentRepository.LockAsync(tournamentId);
             return await work();
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
+        });
 
     private async Task<Tournament> GetTournamentAsync(string tournamentId)
         => await tournamentRepository.GetByIdAsync(tournamentId)

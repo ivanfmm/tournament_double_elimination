@@ -30,13 +30,14 @@ public class GroupDelegate(IGroupRepository groupRepository,ITournamentRepositor
         EnsureNotStarted(tournament);
  
         var group = new Group(Guid.NewGuid().ToString(), tournamentId, name);
- 
-        if (await groupRepository.ExistsByNameInTournamentAsync(tournamentId, group.Name))
+
+        // Los grupos actuales se leen una vez y el nombre repetido se revisa en memoria.
+        var currentGroups = await groupRepository.GetByTournamentAsync(tournamentId);
+        if (currentGroups.Any(g => string.Equals(g.Name, group.Name, StringComparison.OrdinalIgnoreCase)))
         {
             throw new BusinessRuleException($"Ya existe un grupo '{group.Name}' en este torneo.");
         }
 
-        var currentGroups = await groupRepository.GetByTournamentAsync(tournamentId);
         if (currentGroups.Count >= tournament.Format.NumberOfGroups)
         {
             throw new BusinessRuleException($"El torneo ya alcanzó el máximo de {tournament.Format.NumberOfGroups} grupos.");
@@ -80,7 +81,11 @@ public class GroupDelegate(IGroupRepository groupRepository,ITournamentRepositor
 
         EnsureNotStarted(tournament);
 
-        var group = await GetExistingGroupAsync(tournamentId, groupId);
+        // Una sola lectura de los grupos del torneo: de ahí sale el grupo destino
+        // y se revisa si algún equipo ya está asignado.
+        var tournamentGroups = await groupRepository.GetByTournamentAsync(tournamentId);
+        var group = tournamentGroups.FirstOrDefault(g => g.Id == groupId)
+            ?? throw GroupNotFound(tournamentId, groupId);
 
         if (teamIds.Count == 0)
         {
@@ -92,15 +97,14 @@ public class GroupDelegate(IGroupRepository groupRepository,ITournamentRepositor
             throw new BusinessRuleException("La lista de equipos contiene IDs duplicados.");            
         }
 
-        foreach (var teamId in teamIds)
+        // Una consulta para todos los equipos; el error nombra el primero que no existe.
+        var existingIds = (await teamRepository.GetExistingIdsAsync(teamIds)).ToHashSet();
+        var missing = teamIds.FirstOrDefault(id => !existingIds.Contains(id));
+        if (missing is not null)
         {
-            if (await teamRepository.GetByIdAsync(teamId) is null)
-            {
-                throw new BusinessRuleException($"El equipo '{teamId}' no existe.");   
-            }
+            throw new BusinessRuleException($"El equipo '{missing}' no existe.");
         }
 
-        var tournamentGroups = await groupRepository.GetByTournamentAsync(tournamentId);
         foreach (var teamId in teamIds)
         {
             if (tournamentGroups.Any(g => g.TeamIds.Contains(teamId)))
@@ -115,12 +119,13 @@ public class GroupDelegate(IGroupRepository groupRepository,ITournamentRepositor
             throw new BusinessRuleException($"No se pueden asignar los equipos. El grupo '{group.Name}' ya tiene {group.TeamIds.Count} equipos y el máximo permitido es {max}.");   
         }
 
+        // AddTeam en memoria valida cada id; luego solo se insertan las filas nuevas.
         foreach (var teamId in teamIds)
         {
             group.AddTeam(teamId);
         }
 
-        await groupRepository.UpdateAsync(group);
+        await groupRepository.AddTeamsAsync(groupId, teamIds);
     }
 
     // Una vez iniciado el torneo, los equipos inscritos ya no pueden cambiar
@@ -137,8 +142,11 @@ public class GroupDelegate(IGroupRepository groupRepository,ITournamentRepositor
         var group = await groupRepository.GetByIdAsync(groupId);
         if (group is null || group.TournamentId != tournamentId)
         {
-            throw new NotFoundException($"Grupo '{groupId}' no encontrado en el torneo '{tournamentId}'.");   
+            throw GroupNotFound(tournamentId, groupId);
         }
         return group;
     }
+
+    private static NotFoundException GroupNotFound(string tournamentId, string groupId)
+        => new($"Grupo '{groupId}' no encontrado en el torneo '{tournamentId}'.");
 }

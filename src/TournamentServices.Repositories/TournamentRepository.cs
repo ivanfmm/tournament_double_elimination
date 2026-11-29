@@ -74,6 +74,16 @@ public class TournamentRepository : ITournamentRepository
         return rowsAffected > 0;
     }
 
+    // Bloquea la fila del torneo: otra transacción (de esta u otra réplica de la API)
+    // que pida el mismo torneo espera aquí hasta el COMMIT. InMemory no tiene candados.
+    public async Task LockAsync(string id)
+    {
+        if (!_context.Database.IsRelational()) return;
+
+        await _context.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM tournaments WHERE id = {id} FOR UPDATE");
+    }
+
     public async Task<bool> ExistsByNameAsync(string name)
     {
         var normalized = name.Trim().ToLower();

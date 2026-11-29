@@ -64,6 +64,11 @@ Thumbs.db
 docker-compose.override.yml
 docker-compose.dev.override.yml
 
+# Solo para Docker Desktop en Windows, no hacen falta en Fedora: el dev container de VS Code
+docker-compose.dev.yml
+Containerfile.dev
+.devcontainer/
+
 # ------------------------------------------------------------------
 ## Pruebas de carga (Locust)
 ## ------------------------------------------------------------------
@@ -75,13 +80,13 @@ loadtest/resultados/*
 
 # ------------------------------------------------------------------
 ## NOTA: lo que SÍ se sube al repo (no lo agregues aquí):
-##   - docker-compose.yml, docker-compose.dev.yml
+##   - docker-compose.yml
 ##   - docker-compose.monitoring.yml (Prometheus, Grafana y Locust; credenciales solo de desarrollo)
 ##   - docker-compose.stress.yml (prueba de estrés con Locust)
+##   - docker-compose.scale.yml (réplicas con Traefik; también en Fedora con Podman)
 ##   - monitoring/ (config de Prometheus y Grafana del entorno local)
 ##   - .dockerignore (deja fuera tests/, bin/ y obj/ del build de la imagen)
-##   - Containerfile, Containerfile.dev
-##   - .devcontainer/devcontainer.json
+##   - Containerfile, Containerfile.api
 ##   - database/init/db_script.sql, database/migrations/, database/diagnostico/
 ##   - loadtest/ (locustfile, README) y loadtest/resultados/.gitkeep
 ##   - Tournament.sln, *.csproj, *.cs

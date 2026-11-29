@@ -20,7 +20,7 @@ services:
     command: >
       -f /mnt/locust/locustfile.py,/mnt/locust/stress_shape.py
       --master --expect-workers 4 --autostart
-      --host http://tournament_api:8080
+      --host ${API_HOST:-http://tournament_api:8080}
       --csv /mnt/resultados/${STRESS_CSV:-stress} --csv-full-history
     environment:
       GROUPS_PER_TOURNAMENT: "4"

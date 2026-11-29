@@ -36,17 +36,17 @@ public class TeamDelegate(ITeamRepository teamRepository) : ITeamDelegate
         {
             throw new DomainValidationException("El nombre del equipo no puede estar vacío.");
         }
-        var existing = await teamRepository.GetByIdAsync(id)
-            ?? throw new NotFoundException($"Equipo '{id}' no encontrado.");
-
-        var nameChanged = !string.Equals(existing.Name, team.Name, StringComparison.OrdinalIgnoreCase);
-        if (nameChanged && await teamRepository.ExistsByNameAsync(team.Name))
+        // 2 viajes: ¿otro equipo usa el nombre? y UPDATE solo del nombre (0 filas = no existe).
+        if (await teamRepository.ExistsByNameAsync(team.Name, excludeId: id))
         {
             throw new DuplicateNameException($"Ya existe un equipo con el nombre '{team.Name}'.");
         }
-        existing.Name = team.Name;
-        await teamRepository.UpdateAsync(existing);
-        return existing;
+
+        if (!await teamRepository.UpdateNameAsync(id, team.Name))
+        {
+            throw new NotFoundException($"Equipo '{id}' no encontrado.");
+        }
+        return new Team(id, team.Name);
     }
 
     public async Task DeleteAsync(string id)

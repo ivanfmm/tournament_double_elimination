@@ -159,6 +159,14 @@ public class PostgresTournamentCrudTests : PostgresTestBase
         Assert.Equal(HttpStatusCode.NotFound, await StatusOfGetAsync($"/tournaments/{tournament.Id}"));
     }
 
+    [PostgresFact]
+    public async Task Baja_Regresa404SiElTorneoNoExiste()
+    {
+        var response = await Client.DeleteAsync("/tournaments/no-existe");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     // ---------------- LECTURA ----------------
 
     [PostgresFact]

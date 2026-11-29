@@ -22,7 +22,8 @@ public class MatchRepository : IMatchRepository
 
     public async Task<Match?> GetByIdAsync(string id)
     {
-        return await _context.Matches.FirstOrDefaultAsync(m => m.Id == id);
+        // AsNoTracking: UpdateAsync usa Update(), que adjunta la entidad de nuevo.
+        return await _context.Matches.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id);
     }
 
     public async Task<Match> AddAsync(Match match)
@@ -52,5 +53,14 @@ public class MatchRepository : IMatchRepository
                 .SetProperty(m => EF.Property<DateTime?>(m, "deleted_at"), DateTime.UtcNow));
 
         return rowsAffected > 0;
+    }
+
+    // deleted_at IS NULL lo agrega el query filter: solo marca los que siguen vivos.
+    public async Task<int> DeleteByTournamentAsync(string tournamentId)
+    {
+        return await _context.Matches
+            .Where(m => m.TournamentId == tournamentId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(m => EF.Property<DateTime?>(m, "deleted_at"), DateTime.UtcNow));
     }
 }

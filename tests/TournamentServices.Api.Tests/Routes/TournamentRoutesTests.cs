@@ -276,12 +276,6 @@ public class TournamentRoutesTests : TournamentApiTests
     }
 
     // ---------- DELETE ----------
-
-    [Fact]
-    public async Task Delete_Regresa404SiNoExiste()
-    {
-        var response = await Client.DeleteAsync("/tournaments/no-existe");
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
+    // El DELETE usa ExecuteUpdate, que InMemory no soporta: su prueba de 404
+    // está en Postgres/PostgresTournamentCrudTests.
 }

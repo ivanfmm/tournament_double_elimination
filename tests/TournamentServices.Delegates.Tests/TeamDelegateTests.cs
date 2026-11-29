@@ -98,7 +98,7 @@ public class TeamDelegateTests
     public async Task CreateAsync_GuardaEquipoCuandoNombreEsUnico()
     {
         var team = new TeamBuilder().WithId("team-1").WithName("Nuevo Equipo").Build();
-        _repoMock.Setup(r => r.ExistsByNameAsync("Nuevo Equipo")).ReturnsAsync(false);
+        _repoMock.Setup(r => r.ExistsByNameAsync("Nuevo Equipo", null)).ReturnsAsync(false);
         _repoMock.Setup(r => r.AddAsync(It.IsAny<Team>())).ReturnsAsync((Team t) => t);
 
         var result = await _delegate.CreateAsync(team);
@@ -111,7 +111,7 @@ public class TeamDelegateTests
     public async Task CreateAsync_LanzaExcepcionSiNombreYaExiste()
     {
         var team = new TeamBuilder().WithId("team-1").WithName("Repetido").Build();
-        _repoMock.Setup(r => r.ExistsByNameAsync("Repetido")).ReturnsAsync(true);
+        _repoMock.Setup(r => r.ExistsByNameAsync("Repetido", null)).ReturnsAsync(true);
 
         await Assert.ThrowsAsync<DuplicateNameException>(() => _delegate.CreateAsync(team));
         _repoMock.Verify(r => r.AddAsync(It.IsAny<Team>()), Times.Never);
@@ -120,22 +120,25 @@ public class TeamDelegateTests
     [Fact]
     public async Task UpdateAsync_ActualizaCuandoExisteYNombreEsValido()
     {
-        var existing = new TeamBuilder().WithId("team-1").WithName("Nombre Viejo").Build();
         var updated = new TeamBuilder().WithId("team-1").WithName("Nombre Nuevo").Build();
-        _repoMock.Setup(r => r.GetByIdAsync("team-1")).ReturnsAsync(existing);
-        _repoMock.Setup(r => r.ExistsByNameAsync("Nombre Nuevo")).ReturnsAsync(false);
+        _repoMock.Setup(r => r.ExistsByNameAsync("Nombre Nuevo", "team-1")).ReturnsAsync(false);
+        _repoMock.Setup(r => r.UpdateNameAsync("team-1", "Nombre Nuevo")).ReturnsAsync(true);
 
         var result = await _delegate.UpdateAsync("team-1", updated);
 
+        Assert.Equal("team-1", result.Id);
         Assert.Equal("Nombre Nuevo", result.Name);
-        _repoMock.Verify(r => r.UpdateAsync(It.IsAny<Team>()), Times.Once);
+        // Sin leer el equipo antes: solo UPDATE del nombre
+        _repoMock.Verify(r => r.UpdateNameAsync("team-1", "Nombre Nuevo"), Times.Once);
+        _repoMock.Verify(r => r.GetByIdAsync(It.IsAny<string>()), Times.Never);
+        _repoMock.Verify(r => r.UpdateAsync(It.IsAny<Team>()), Times.Never);
     }
 
     [Fact]
     public async Task UpdateAsync_LanzaNotFoundSiNoExiste()
     {
         var team = new TeamBuilder().WithId("no-existe").WithName("Cualquiera").Build();
-        _repoMock.Setup(r => r.GetByIdAsync("no-existe")).ReturnsAsync((Team?)null);
+        _repoMock.Setup(r => r.UpdateNameAsync("no-existe", "Cualquiera")).ReturnsAsync(false);
 
         await Assert.ThrowsAsync<NotFoundException>(() => _delegate.UpdateAsync("no-existe", team));
     }
@@ -143,12 +146,25 @@ public class TeamDelegateTests
     [Fact]
     public async Task UpdateAsync_LanzaDuplicateNameSiNuevoNombreYaExisteEnOtroEquipo()
     {
-        var existing = new TeamBuilder().WithId("team-1").WithName("Nombre Actual").Build();
         var updated = new TeamBuilder().WithId("team-1").WithName("Nombre De Otro Equipo").Build();
-        _repoMock.Setup(r => r.GetByIdAsync("team-1")).ReturnsAsync(existing);
-        _repoMock.Setup(r => r.ExistsByNameAsync("Nombre De Otro Equipo")).ReturnsAsync(true);
+        _repoMock.Setup(r => r.ExistsByNameAsync("Nombre De Otro Equipo", "team-1")).ReturnsAsync(true);
 
         await Assert.ThrowsAsync<DuplicateNameException>(() => _delegate.UpdateAsync("team-1", updated));
+        _repoMock.Verify(r => r.UpdateNameAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ConSuMismoNombre_NoEsDuplicado()
+    {
+        var same = new TeamBuilder().WithId("team-1").WithName("Pumas").Build();
+        // El repo excluye al propio equipo (excludeId), así que no cuenta como duplicado
+        _repoMock.Setup(r => r.ExistsByNameAsync("Pumas", "team-1")).ReturnsAsync(false);
+        _repoMock.Setup(r => r.UpdateNameAsync("team-1", "Pumas")).ReturnsAsync(true);
+
+        var result = await _delegate.UpdateAsync("team-1", same);
+
+        Assert.Equal("Pumas", result.Name);
+        _repoMock.Verify(r => r.ExistsByNameAsync("Pumas", "team-1"), Times.Once);
     }
 
     [Fact]

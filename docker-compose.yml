@@ -45,7 +45,8 @@ services:
     environment:
       # ASP.NET lee esto y sobreescribe appsettings.json
       ConnectionStrings__DefaultConnection: "Host=tournament_db;Port=5432;Database=tournament_db;Username=tournament_svc;Password=password;Maximum Pool Size=20;Timeout=5;Max Auto Prepare=20;No Reset On Close=true"
-      ASPNETCORE_ENVIRONMENT: Development
+      # Production: errores sin página de detalle (docker-compose.dev.yml sigue en Development)
+      ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
       # /metrics también en un puerto aparte para Prometheus (monitoring/prometheus.yml)
       Metrics__Port: "9091"

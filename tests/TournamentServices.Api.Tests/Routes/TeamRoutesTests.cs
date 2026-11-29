@@ -134,25 +134,8 @@ public class TeamRoutesTests : TournamentApiTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
-    [Fact]
-    public async Task Put_Regresa200ConEquipoActualizado()
-    {
-        await SeedAsync(new TeamBuilder().WithId("team-1").WithName("Viejo").Build());
-
-        var response = await Client.PutAsJsonAsync("/teams/team-1", new UpdateTeamDto("Nuevo"));
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var team = await response.Content.ReadFromJsonAsync<TeamDto>();
-        Assert.Equal(new TeamDto("team-1", "Nuevo"), team);
-    }
-
-    [Fact]
-    public async Task Put_Regresa404SiNoExiste()
-    {
-        var response = await Client.PutAsJsonAsync("/teams/no-existe", new UpdateTeamDto("Nuevo"));
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
+    // El PUT usa ExecuteUpdate, que InMemory no soporta: sus pruebas (200 y 404)
+    // están en Postgres/PostgresTeamCrudTests.
 
     [Fact]
     public async Task Errores_UsanFormatoProblemDetails()

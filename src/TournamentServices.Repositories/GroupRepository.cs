@@ -77,6 +77,23 @@ public class GroupRepository : IGroupRepository
         return rowsAffected > 0;
     }
 
+    public async Task AddTeamsAsync(string groupId, IReadOnlyCollection<string> teamIds)
+    {
+        _context.GroupTeams.AddRange(
+            teamIds.Select(teamId => new GroupTeam { GroupId = groupId, TeamId = teamId }));
+
+        await _context.SaveChangesAsync();
+    }
+
+    // deleted_at IS NULL lo agrega el query filter: solo marca los que siguen vivos.
+    public async Task<int> DeleteByTournamentAsync(string tournamentId)
+    {
+        return await _context.Groups
+            .Where(g => g.TournamentId == tournamentId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(g => EF.Property<DateTime?>(g, "deleted_at"), DateTime.UtcNow));
+    }
+
     public async Task<bool> ExistsByNameInTournamentAsync(string tournamentId, string name)
     {
         var normalized = name.Trim().ToLower();

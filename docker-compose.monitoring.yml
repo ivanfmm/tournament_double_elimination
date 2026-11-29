@@ -74,7 +74,8 @@ services:
     image: locustio/locust:2.47.0
     container_name: tournament_locust
     restart: unless-stopped
-    command: -f /mnt/locust/locustfile.py --host http://tournament_api:8080
+    # API_HOST: a dónde le pega Locust; con réplicas (docker-compose.scale.yml) es http://traefik:8080
+    command: -f /mnt/locust/locustfile.py --host ${API_HOST:-http://tournament_api:8080}
     environment:
       GROUPS_PER_TOURNAMENT: "4"
     volumes:

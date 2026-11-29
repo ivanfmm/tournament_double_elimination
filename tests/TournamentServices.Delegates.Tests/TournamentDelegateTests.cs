@@ -22,7 +22,14 @@ public class TournamentDelegateTests
         _groupRepoMock.Setup(r => r.GetByTournamentAsync(It.IsAny<string>())).ReturnsAsync(new List<Group>());
         _matchRepoMock.Setup(r => r.GetByTournamentAsync(It.IsAny<string>())).ReturnsAsync(new List<TournamentServices.Domain.Match>());
 
-        _sut = new TournamentDelegate(_repositoryMock.Object, _groupRepoMock.Object, _matchRepoMock.Object);
+        _sut = new TournamentDelegate(_repositoryMock.Object, _groupRepoMock.Object, _matchRepoMock.Object,
+            new PassThroughTransactionRunner());
+    }
+
+    // Runner falso: solo ejecuta work (las transacciones reales se prueban contra Postgres).
+    private sealed class PassThroughTransactionRunner : ITransactionRunner
+    {
+        public Task<T> RunAsync<T>(Func<Task<T>> work) => work();
     }
 
     [Fact]
@@ -97,7 +104,7 @@ public class TournamentDelegateTests
         var existing = new TournamentBuilder().WithId("t-1").WithName("Nombre Original").Build();
         var updated = new TournamentBuilder().WithId("t-1").WithName("Nombre Nuevo").Build();
 
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(existing);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(existing);
 
         var result = await _sut.UpdateAsync(updated);
 
@@ -110,7 +117,7 @@ public class TournamentDelegateTests
     public async Task UpdateAsync_NonExistingTournament_ThrowsNotFoundException()
     {
         var updated = new TournamentBuilder().WithId("no-existe").Build();
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("no-existe")).ReturnsAsync((Tournament?)null);
+        _repositoryMock.Setup(r => r.GetByIdAsync("no-existe")).ReturnsAsync((Tournament?)null);
 
         await Assert.ThrowsAsync<NotFoundException>(() => _sut.UpdateAsync(updated));
         _repositoryMock.Verify(r => r.UpdateAsync(It.IsAny<Tournament>()), Times.Never);
@@ -121,7 +128,7 @@ public class TournamentDelegateTests
     {
         var original = new TournamentFormat(4, 2, TournamentType.RoundRobin);
         var tournament = new TournamentBuilder().WithId("t-1").WithName("Nombre Original").WithFormat(original).Build();
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(tournament);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(tournament);
 
         var result = await _sut.PatchAsync("t-1", new TournamentPatch(Name: "Nombre Nuevo"));
 
@@ -134,7 +141,7 @@ public class TournamentDelegateTests
     public async Task PatchAsync_WithFormatOnly_UpdatesOnlyFormat()
     {
         var tournament = new TournamentBuilder().WithId("t-1").WithName("Nombre Original").Build();
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(tournament);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(tournament);
 
         var newFormat = new TournamentFormat(8, 4, TournamentType.Nfl);
         var result = await _sut.PatchAsync("t-1", new TournamentPatch(MaxTeamsPerGroup: 8, NumberOfGroups: 4, Type: TournamentType.Nfl));
@@ -147,7 +154,7 @@ public class TournamentDelegateTests
     public async Task PatchAsync_WithBothFields_UpdatesBoth()
     {
         var tournament = new TournamentBuilder().WithId("t-1").Build();
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(tournament);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(tournament);
 
         var newFormat = new TournamentFormat(8, 4, TournamentType.Nfl);
         var result = await _sut.PatchAsync("t-1", new TournamentPatch(Name: "Nombre Nuevo", MaxTeamsPerGroup: 8, NumberOfGroups: 4, Type: TournamentType.Nfl));
@@ -160,7 +167,7 @@ public class TournamentDelegateTests
     public async Task PatchAsync_WithNoFields_DoesNotChangeAnything()
     {
         var tournament = new TournamentBuilder().WithId("t-1").WithName("Nombre Original").Build();
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(tournament);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(tournament);
 
         var result = await _sut.PatchAsync("t-1", new TournamentPatch());
 
@@ -171,38 +178,57 @@ public class TournamentDelegateTests
     }
 
     [Fact]
+    public async Task PatchAsync_WithNameOnly_DoesNotLoadGroupsOrMatches()
+    {
+        var tournament = new TournamentBuilder().WithId("t-1").Build();
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(tournament);
+
+        await _sut.PatchAsync("t-1", new TournamentPatch(Name: "Nombre Nuevo"));
+
+        _repositoryMock.Verify(r => r.GetByIdWithDetailsAsync(It.IsAny<string>()), Times.Never);
+        _groupRepoMock.Verify(r => r.GetByTournamentAsync(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
     public async Task PatchAsync_NonExistingTournament_ThrowsNotFoundException()
     {
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("no-existe")).ReturnsAsync((Tournament?)null);
+        _repositoryMock.Setup(r => r.GetByIdAsync("no-existe")).ReturnsAsync((Tournament?)null);
 
         await Assert.ThrowsAsync<NotFoundException>(() =>
             _sut.PatchAsync("no-existe", new TournamentPatch(Name: "Algo")));
     }
 
     [Fact]
-    public async Task DeleteAsync_ExistingTournament_CallsRepositoryDeleteAsync()
+    public async Task DeleteAsync_ExistingTournament_DeletesTournamentGroupsAndMatchesInBulk()
     {
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(new TournamentBuilder().WithId("t-1").Build());
         _repositoryMock.Setup(r => r.DeleteAsync("t-1")).ReturnsAsync(true);
 
         await _sut.DeleteAsync("t-1");
 
         _repositoryMock.Verify(r => r.DeleteAsync("t-1"), Times.Once);
+        _groupRepoMock.Verify(r => r.DeleteByTournamentAsync("t-1"), Times.Once);
+        _matchRepoMock.Verify(r => r.DeleteByTournamentAsync("t-1"), Times.Once);
+        // Ya no se borra uno por uno
+        _groupRepoMock.Verify(r => r.DeleteAsync(It.IsAny<string>()), Times.Never);
+        _matchRepoMock.Verify(r => r.DeleteAsync(It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
-    public async Task DeleteAsync_NonExistingTournament_ThrowsNotFoundException()
+    public async Task DeleteAsync_NonExistingTournament_ThrowsNotFoundAndDoesNotTouchGroupsOrMatches()
     {
         _repositoryMock.Setup(r => r.DeleteAsync("no-existe")).ReturnsAsync(false);
 
         await Assert.ThrowsAsync<NotFoundException>(() => _sut.DeleteAsync("no-existe"));
+
+        _groupRepoMock.Verify(r => r.DeleteByTournamentAsync(It.IsAny<string>()), Times.Never);
+        _matchRepoMock.Verify(r => r.DeleteByTournamentAsync(It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
     public async Task PatchAsync_FormatChangeOnStartedTournament_ThrowsBusinessRuleException()
     {
         var tournament = AStartedTournament("t-1");
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(tournament);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(tournament);
 
         await Assert.ThrowsAsync<BusinessRuleException>(() =>
             _sut.PatchAsync("t-1", new TournamentPatch(NumberOfGroups: 4)));
@@ -213,7 +239,7 @@ public class TournamentDelegateTests
     public async Task PatchAsync_NameChangeOnStartedTournament_IsAllowed()
     {
         var tournament = AStartedTournament("t-1");
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(tournament);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(tournament);
 
         var result = await _sut.PatchAsync("t-1", new TournamentPatch(Name: "Nuevo Nombre"));
 
@@ -226,7 +252,7 @@ public class TournamentDelegateTests
         var existing = AStartedTournament("t-1");
         var updated = new TournamentBuilder().WithId("t-1")
             .WithFormat(new TournamentFormat(16, 2, TournamentType.DoubleElimination)).Build();
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(existing);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(existing);
 
         await Assert.ThrowsAsync<BusinessRuleException>(() => _sut.UpdateAsync(updated));
     }
@@ -278,7 +304,7 @@ public class TournamentDelegateTests
     {
         var existing = new TournamentBuilder().WithId("t-1")
             .WithFormat(new TournamentFormat(8, 4, TournamentType.DoubleElimination)).Build();
-        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(existing);
+        _repositoryMock.Setup(r => r.GetByIdAsync("t-1")).ReturnsAsync(existing);
 
         await Assert.ThrowsAsync<DomainValidationException>(() =>
             _sut.PatchAsync("t-1", new TournamentPatch(NumberOfGroups: 2)));

@@ -48,9 +48,9 @@ public class MatchDelegate(IMatchRepository matchRepository, ITournamentReposito
         return await matchRepository.AddAsync(match);
     }
 
-    public async Task<Match> UpdateScoreAsync(string matchId, int homeTeamScore, int visitorTeamScore)
+    public async Task<Match> UpdateScoreAsync(string tournamentId, string matchId, int homeTeamScore, int visitorTeamScore)
     {
-        var match = await matchRepository.GetByIdAsync(matchId) ?? throw new NotFoundException($"Partido '{matchId}' no encontrado.");
+        var match = await GetInTournamentAsync(tournamentId, matchId);
 
         if (match.BracketKey is not null)
         {
@@ -63,20 +63,31 @@ public class MatchDelegate(IMatchRepository matchRepository, ITournamentReposito
         return match;
     }
 
-    public async Task DeleteAsync(string id)
+    public async Task DeleteAsync(string tournamentId, string matchId)
     {
-        var match = await matchRepository.GetByIdAsync(id) ?? throw new NotFoundException($"Partido '{id}' no encontrado.");
+        var match = await GetInTournamentAsync(tournamentId, matchId);
 
         if (match.BracketKey is not null)
         {
             throw new BusinessRuleException("No se puede borrar un partido del bracket.");
         }
 
-        var deleted = await matchRepository.DeleteAsync(id);
+        var deleted = await matchRepository.DeleteAsync(matchId);
         if (!deleted)
         {
-            throw new NotFoundException($"Partido '{id}' no encontrado.");
+            throw new NotFoundException($"Partido '{matchId}' no encontrado.");
         }
+    }
+
+    // Una sola lectura del partido (antes la ruta lo leía y aquí se volvía a leer).
+    private async Task<Match> GetInTournamentAsync(string tournamentId, string matchId)
+    {
+        var match = await matchRepository.GetByIdAsync(matchId);
+        if (match is null || match.TournamentId != tournamentId)
+        {
+            throw new NotFoundException($"Partido '{matchId}' no encontrado en el torneo '{tournamentId}'.");
+        }
+        return match;
     }
 
     private static void EnsureTeamIn(IEnumerable<string> teamIds, string teamId, string role, string scope)
