@@ -1,6 +1,6 @@
 import { api, ApiError } from './api.js';
 import { loadTeams } from './teams.js';
-import { layoutFor, placeMatches, winnersFeeders } from './bracket-layout.js';
+import { layoutFor, placeMatches, winnersFeeders, slotFeeders } from './bracket-layout.js';
 import { simulateRound, simulateAll } from './simulate.js';
 import { createFighter } from './fighter.js';
 import { state, setTournament, teamName, teamBadge, h, toast, withBusy, reportError, go } from './ui.js';
@@ -61,11 +61,11 @@ export async function renderBracket(root) {
         layout.winners.map((column, r) => renderColumn(column, (slot) =>
           winnersSlot(slot, r + 1, layout, byKey, seeded))), true),
       side('Losers', 'Segunda oportunidad: quien pierde aquí queda eliminado.', 'losers',
-        layout.losers.map((column) => renderColumn(column, (slot) => losersSlot(slot, byKey))), false),
+        layout.losers.map((column) => renderColumn(column, (slot) => losersSlot(slot, layout, byKey, seeded))), false),
       side('Final', 'El campeón de winners contra el de losers. Si gana el de losers, se juega un desempate.', 'final',
         layout.final.map((column) => (column.id === 'grand-final-reset' && !hasReset && tournament.status === 'FINISHED')
           ? null
-          : renderColumn(column, (slot) => finalSlot(slot, byKey, hasReset))), false),
+          : renderColumn(column, (slot) => finalSlot(slot, layout, byKey, hasReset, seeded))), false),
       others.length ? side('Otros partidos', 'Partidos que no encajan en la estructura calculada.', 'others',
         [renderColumn({ id: 'others', title: 'Sin casilla', slots: others.map((m) => ({ match: m })) }, (slot) => matchCard(slot.match, 'Partido'))], false) : null,
     ),
@@ -168,22 +168,31 @@ function winnersSlot(slot, round, layout, byKey, seeded) {
   return placeholderCard(feeders ?? [{ from: 'Por definir' }, { from: 'Por definir' }]);
 }
 
-function losersSlot(slot, byKey) {
+function losersSlot(slot, layout, byKey, seeded) {
+  const feeders = slotFeeders(layout, slot, byKey, seeded) ?? [{ from: 'Por definir' }, { from: 'Por definir' }];
   if (slot.kind === 'carry') {
-    return h('div', { class: 'card card-bye' }, h('p', { class: 'card-note' }, 'Pase libre: un equipo avanza sin jugar'));
+    // Al otro lado le toca un bye: el equipo que llegue avanza sin jugar.
+    const team = feeders.find((f) => f.teamId) ?? feeders.find((f) => f.from !== 'Sin rival');
+    return h('div', { class: 'card card-bye' },
+      team?.teamId ? teamLine(team.teamId, null, false) : null,
+      h('p', { class: 'card-note' }, team?.teamId ? 'Pase libre a la siguiente ronda' : `Pase libre para: ${team?.from ?? 'por definir'}`));
   }
   const match = byKey.get(slot.key);
   if (match) return matchCard(match, `Losers, partido ${slot.index + 1}`);
-  return placeholderCard([{ from: 'Por definir' }, { from: 'Por definir' }]);
+  return placeholderCard(feeders);
 }
 
-function finalSlot(slot, byKey, hasReset) {
+function finalSlot(slot, layout, byKey, hasReset, seeded) {
   const match = byKey.get(slot.key);
   if (match) return matchCard(match, slot.key === 'grand-final' ? 'Gran final' : 'Final de desempate');
   if (slot.kind === 'reset' && !hasReset) {
     return h('div', { class: 'card card-placeholder' }, h('p', { class: 'card-note' }, 'Sólo se juega si gana quien viene de losers.'));
   }
-  return placeholderCard([{ from: 'Campeón de winners' }, { from: 'Campeón de losers' }]);
+  const feeders = slotFeeders(layout, slot, byKey, seeded);
+  return placeholderCard([
+    feeders?.[0]?.teamId ? feeders[0] : { from: 'Campeón de winners' },
+    feeders?.[1]?.teamId ? feeders[1] : { from: 'Campeón de losers' },
+  ]);
 }
 
 function placeholderCard(feeders) {

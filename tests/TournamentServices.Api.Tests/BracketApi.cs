@@ -9,8 +9,11 @@ namespace TournamentServices.Api.Tests;
 // Los usan BracketRoutesTests (InMemory) y PostgresBracketTests.
 public static class BracketApi
 {
-    // Crea los equipos, un torneo DOUBLE_ELIMINATION y un grupo con todos inscritos
-    public static async Task<string> CreateTournamentWithTeamsAsync(HttpClient client, JsonSerializerOptions json, int teamCount)
+    public const int TeamCount = 32; // doble eliminación siempre es de 32 equipos
+
+    // Crea los equipos, un torneo DOUBLE_ELIMINATION (1 grupo de 32) y los inscribe.
+    // teamCount distinto de 32 sirve para probar que /start lo rechaza.
+    public static async Task<string> CreateTournamentWithTeamsAsync(HttpClient client, JsonSerializerOptions json, int teamCount = TeamCount)
     {
         var suffix = Guid.NewGuid().ToString("N")[..6];
         var teamIds = new List<string>();
@@ -22,7 +25,7 @@ public static class BracketApi
         }
 
         var tournament = await ReadCreatedAsync<TournamentDto>(await client.PostAsJsonAsync("/tournaments",
-            new CreateTournamentDto($"Copa {suffix}", new FormatInputDto(teamCount, 1, TournamentType.DoubleElimination)), json), json);
+            new CreateTournamentDto($"Copa {suffix}", new FormatInputDto(TeamCount, 1, TournamentType.DoubleElimination)), json), json);
 
         var group = await ReadCreatedAsync<GroupDto>(await client.PostAsJsonAsync(
             $"/tournaments/{tournament.Id}/groups", new CreateGroupDto("Inscritos"), json), json);

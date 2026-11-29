@@ -27,15 +27,15 @@ Prueba headless con reporte HTML:
 Variables de entorno:
 
     API_HOST                  Host por defecto (--host tiene prioridad).
-    TEAMS_PER_TOURNAMENT      Equipos por torneo (default 8, mínimo 2).
-    GROUPS_PER_TOURNAMENT     Grupos reales por torneo (default 2).
+    GROUPS_PER_TOURNAMENT     Grupos por torneo (default 4). Debe dividir a 32:
+                              1, 2, 4, 8, 16 o 32. Los torneos de doble
+                              eliminación son siempre de 32 equipos.
     WAIT_MIN / WAIT_MAX       Espera entre ciclos por usuario (default 0.1/0.5 s).
     CLEANUP                   1 para borrar lo creado, 0 para conservarlo.
 """
 
 from __future__ import annotations
 
-import math
 import os
 import random
 import uuid
@@ -44,12 +44,18 @@ from locust import HttpUser, SequentialTaskSet, between, task
 from locust.exception import InterruptTaskSet
 
 DEFAULT_HOST = os.getenv("API_HOST", "http://localhost:8081")
-TEAMS = max(2, int(os.getenv("TEAMS_PER_TOURNAMENT", "8")))
-GROUPS = max(1, int(os.getenv("GROUPS_PER_TOURNAMENT", "2")))
+# La API exige exactamente 32 equipos en doble eliminación (grupos x cupo = 32).
+TEAMS = 32
+GROUPS = int(os.getenv("GROUPS_PER_TOURNAMENT", "4"))
+if GROUPS < 1 or TEAMS % GROUPS != 0:
+    raise ValueError(f"GROUPS_PER_TOURNAMENT debe dividir a {TEAMS}; llegó {GROUPS}.")
 WAIT_LOW, WAIT_HIGH = sorted(
     (float(os.getenv("WAIT_MIN", "0.1")), float(os.getenv("WAIT_MAX", "0.5")))
 )
 CLEANUP = os.getenv("CLEANUP", "1").strip().lower() not in {"0", "false", "no", "off"}
+# Segundos máximos por petición. Sin límite, una API saturada nunca "falla":
+# las peticiones solo se quedan esperando.
+REQUEST_TIMEOUT = float(os.getenv("REQUEST_TIMEOUT", "30"))
 
 # Resultados sin empate: en eliminación directa un empate devuelve 422.
 SCORES = [(1, 0), (0, 1), (2, 0), (0, 2), (3, 1), (1, 3), (5, 2), (2, 5)]
@@ -62,8 +68,8 @@ class TournamentFlow:
         self.user = user
         self.client = user.client
         self.suffix = uuid.uuid4().hex[:12]
-        self.groups = max(1, min(GROUPS, TEAMS))
-        self.max_per_group = math.ceil(TEAMS / self.groups)
+        self.groups = GROUPS
+        self.max_per_group = TEAMS // GROUPS
         self.de_team_ids: list[str] = []
         self.rr_team_ids: list[str] = []
         self.de_tournament_id: str | None = None
@@ -85,6 +91,7 @@ class TournamentFlow:
     ):
         if isinstance(expected, int):
             expected = (expected,)
+        kwargs.setdefault("timeout", REQUEST_TIMEOUT)
 
         with self.client.request(
             method, path, name=name, catch_response=True, **kwargs
@@ -127,7 +134,7 @@ class TournamentFlow:
         """Llamada de limpieza: registra el resultado pero nunca interrumpe."""
         try:
             with self.client.request(
-                method, path, name=name, catch_response=True
+                method, path, name=name, catch_response=True, timeout=REQUEST_TIMEOUT
             ) as response:
                 if response.status_code in expected:
                     response.success()
@@ -202,12 +209,23 @@ class TournamentFlow:
         self.call("GET", "/tournaments", name="GET /tournaments")
 
         base_name = f"LT-{self.suffix}-cup"
+        # grupos x cupo = 32, como lo exige la API
         format_payload = {
             "maxTeamsPerGroup": self.max_per_group,
-            # Un grupo extra temporal para probar DELETE /groups.
-            "numberOfGroups": self.groups + 1,
+            "numberOfGroups": self.groups,
             "type": "DOUBLE_ELIMINATION",
         }
+
+        self.call(
+            "POST",
+            "/tournaments",
+            expected=(400,),
+            name="POST /tournaments (doble eliminación sin 32 lugares)",
+            json={
+                "name": f"{base_name}-chico",
+                "format": {"maxTeamsPerGroup": 4, "numberOfGroups": 2, "type": "DOUBLE_ELIMINATION"},
+            },
+        )
 
         created = self.call(
             "POST",
@@ -292,6 +310,21 @@ class TournamentFlow:
             json={"name": "temporal renombrado"},
         )
 
+        # El formato no deja lugar para un grupo extra: el temporal se borra
+        # antes de crear los grupos reales.
+        self.call(
+            "DELETE",
+            f"{groups_url}/{temp_id}",
+            expected=(204,),
+            name="DELETE /tournaments/{id}/groups/{groupId}",
+        )
+        self.call(
+            "GET",
+            f"{groups_url}/{temp_id}",
+            expected=(404,),
+            name="GET /tournaments/{id}/groups/{groupId} (borrado)",
+        )
+
         # Grupos reales que alimentan el bracket.
         group_ids: list[str] = []
         for index in range(self.groups):
@@ -323,16 +356,11 @@ class TournamentFlow:
             )
 
         self.call(
-            "DELETE",
-            f"{groups_url}/{temp_id}",
-            expected=(204,),
-            name="DELETE /tournaments/{id}/groups/{groupId}",
-        )
-        self.call(
-            "GET",
-            f"{groups_url}/{temp_id}",
-            expected=(404,),
-            name="GET /tournaments/{id}/groups/{groupId} (borrado)",
+            "POST",
+            groups_url,
+            expected=(422,),
+            name="POST /tournaments/{id}/groups (excede formato)",
+            json={"name": "Sobrante"},
         )
 
         self.call("GET", groups_url, name="GET /tournaments/{id}/groups")
@@ -444,7 +472,7 @@ class TournamentFlow:
 
         for attempt in range(3):
             with self.client.patch(
-                url, json=body, name=name, catch_response=True
+                url, json=body, name=name, catch_response=True, timeout=REQUEST_TIMEOUT
             ) as response:
                 if response.status_code == 200:
                     response.success()

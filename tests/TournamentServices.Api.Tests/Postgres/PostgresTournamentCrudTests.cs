@@ -49,7 +49,10 @@ public class PostgresTournamentCrudTests : PostgresTestBase
     [InlineData(TournamentType.DoubleElimination)]
     public async Task Alta_GuardaElFormatoDeCadaTipo(TournamentType type)
     {
-        var created = await PostAsync<TournamentDto>("/tournaments", NewTournament(type: type));
+        // Doble eliminación es siempre de 32 equipos (4 grupos de 8)
+        var created = type == TournamentType.DoubleElimination
+            ? await PostAsync<TournamentDto>("/tournaments", NewTournament(type: type, maxTeamsPerGroup: 8, numberOfGroups: 4))
+            : await PostAsync<TournamentDto>("/tournaments", NewTournament(type: type));
 
         // Se vuelve a leer de Postgres: el enum se guarda como texto
         // (conversion HasConversion<string> del DbContext).

@@ -48,9 +48,11 @@ public class BracketDelegate(
         var groups = await groupRepository.GetByTournamentAsync(tournamentId);
         var teamIds = groups.SelectMany(g => g.TeamIds).Distinct().ToList();
 
-        if (teamIds.Count < 2)
+        const int required = TournamentFormat.DoubleEliminationTeamCount;
+        if (teamIds.Count != required)
         {
-            throw new BusinessRuleException("Se necesitan al menos 2 equipos inscritos para iniciar el torneo.");
+            throw new BusinessRuleException(
+                $"El torneo de doble eliminación necesita exactamente {required} equipos inscritos; hay {teamIds.Count}.");
         }
 
         tournament.Start(seeder.Seed(teamIds));

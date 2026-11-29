@@ -103,6 +103,24 @@ CREATE TABLE GROUP_TEAMS (
     PRIMARY KEY (group_id, team_id)
 );
 
+-- last_update_date solo tenía DEFAULT (fecha de alta). Con este trigger se actualiza en
+-- cada UPDATE, así se sabe cuándo se capturó un marcador o cuándo terminó un torneo.
+CREATE OR REPLACE FUNCTION set_last_update_date() RETURNS trigger AS $$
+BEGIN
+    NEW.last_update_date := CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER teams_set_last_update BEFORE UPDATE ON TEAMS
+    FOR EACH ROW EXECUTE FUNCTION set_last_update_date();
+CREATE TRIGGER tournaments_set_last_update BEFORE UPDATE ON TOURNAMENTS
+    FOR EACH ROW EXECUTE FUNCTION set_last_update_date();
+CREATE TRIGGER groups_set_last_update BEFORE UPDATE ON GROUPS
+    FOR EACH ROW EXECUTE FUNCTION set_last_update_date();
+CREATE TRIGGER matches_set_last_update BEFORE UPDATE ON MATCHES
+    FOR EACH ROW EXECUTE FUNCTION set_last_update_date();
+
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO tournament_svc;
 GRANT DELETE ON ALL TABLES IN SCHEMA public TO tournament_svc;
 GRANT UPDATE ON ALL TABLES IN SCHEMA public TO tournament_svc;

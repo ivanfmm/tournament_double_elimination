@@ -12,17 +12,17 @@ public class PostgresBracketTests : PostgresTestBase
     [PostgresFact]
     public async Task TorneoCompleto_GuardaElBracketYElCampeonEnPostgres()
     {
-        var tournamentId = await BracketApi.CreateTournamentWithTeamsAsync(Client, JsonOptions, teamCount: 5);
+        var tournamentId = await BracketApi.CreateTournamentWithTeamsAsync(Client, JsonOptions);
         var start = await Client.PostAsync($"/tournaments/{tournamentId}/start", null);
         Assert.Equal(HttpStatusCode.OK, start.StatusCode);
 
         var played = await BracketApi.PlayUntilChampionAsync(Client, JsonOptions, tournamentId, home: 3, visitor: 1);
 
-        Assert.Equal(8, played); // 2n-2 con 5 equipos, sin reset
+        Assert.Equal(62, played); // 2n-2 con 32 equipos, sin reset
 
         var stored = await QueryAsync(db => db.Tournaments.AsNoTracking().FirstAsync(t => t.Id == tournamentId));
         Assert.Equal(TournamentStatus.Finished, stored.Status);
-        Assert.Equal(5, stored.SeededTeamIds.Count);
+        Assert.Equal(32, stored.SeededTeamIds.Count);
         Assert.NotNull(stored.ChampionTeamId);
 
         // Sin huecos ni repetidos en el orden de resultados
@@ -34,7 +34,7 @@ public class PostgresBracketTests : PostgresTestBase
     [PostgresFact]
     public async Task Score_MismoResultadoEnParalelo_SoloUnoSeGuarda()
     {
-        var tournamentId = await BracketApi.CreateTournamentWithTeamsAsync(Client, JsonOptions, teamCount: 4);
+        var tournamentId = await BracketApi.CreateTournamentWithTeamsAsync(Client, JsonOptions);
         await Client.PostAsync($"/tournaments/{tournamentId}/start", null);
         var match = (await BracketApi.PendingMatchesAsync(Client, JsonOptions, tournamentId))[0];
 

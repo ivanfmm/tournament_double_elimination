@@ -62,6 +62,7 @@ public class TournamentDelegate(ITournamentRepository tournamentRepository, IGro
         {
             EnsureNotStarted(existing);
             newFormat = new TournamentFormat(patch.MaxTeamsPerGroup ?? existing.Format.MaxTeamsPerGroup, patch.NumberOfGroups ?? existing.Format.NumberOfGroups, patch.Type ?? existing.Format.Type);
+            EnsureDoubleEliminationCapacity(newFormat);
             EnsureFormatFitsExistingGroups(existing, newFormat);
         }
 
@@ -111,6 +112,20 @@ public class TournamentDelegate(ITournamentRepository tournamentRepository, IGro
 
         if (tournament.Format is null)
             throw new DomainValidationException("El formato del torneo es requerido.");
+
+        EnsureDoubleEliminationCapacity(tournament.Format);
+    }
+
+    // Doble eliminación es forzosamente de 32 equipos: los grupos deben sumar 32 lugares
+    private static void EnsureDoubleEliminationCapacity(TournamentFormat format)
+    {
+        const int required = TournamentFormat.DoubleEliminationTeamCount;
+        if (format.Type == TournamentType.DoubleElimination && format.Capacity != required)
+        {
+            throw new DomainValidationException(
+                $"Un torneo de doble eliminación es de {required} equipos: numberOfGroups × maxTeamsPerGroup " +
+                $"debe dar {required} (por ejemplo 4 grupos de 8) y da {format.Capacity}.");
+        }
     }
 
     private static void EnsureFormatFitsExistingGroups(Tournament existing, TournamentFormat format)

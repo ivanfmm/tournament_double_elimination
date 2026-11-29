@@ -3,32 +3,34 @@ using TournamentServices.Domain.Exceptions;
 
 namespace TournamentServices.Domain.Brackets;
 
+// Bracket de doble eliminación con estructura FIJA: al sortear se arman todos los
+// partidos (winners, losers y gran final) y cada uno sabe de dónde salen sus dos
+// lados. Un partido se vuelve "pendiente" en cuanto se conocen sus dos equipos, sin
+// esperar a que termine la ronda completa. Por eso el resultado del bracket no
+// depende del orden en que se capturen los marcadores.
+//
+// Llaves de los partidos:
+//   wb-r{ronda}-m{indice}   winners (ronda 1..k)
+//   lb-r{ronda}-m{indice}   losers  (ronda 1..2k-2)
+//   grand-final, grand-final-reset
+//
+// Estructura del losers con k rondas de winners (2^k casillas):
+//   LB 1:              perdedores de WB R1, por parejas (m0 vs m1, m2 vs m3...)
+//   LB 2(r-1), r>=2:   "drop-in": ganador del LB anterior vs perdedor de WB Rr
+//   LB 2r-1,  2<=r<k:  ganadores del drop-in anterior, por parejas
+// La ultima ronda del losers es la final de losers; su ganador va a la gran final.
+//
+// IMPORTANTE: wwwroot/js/bracket-layout.js replica esta estructura para dibujarla.
+// Si cambias algo aquí, cámbialo también allá.
 public class DoubleEliminationBracket
 {
+    public const string GrandFinalKey = "grand-final";
+    public const string GrandFinalResetKey = "grand-final-reset";
+
     private readonly string _tournamentId;
-    private readonly int _rounds;
-    private readonly BracketSlot[] _initialSlots;
-
-    // --- Winners bracket ---
-    private readonly List<string?[]> _wbLevels; // nivel 0..rounds, tamaño TotalSlots/2^nivel
-    private readonly Dictionary<int, List<string>> _wbRoundLosers = new();
-    private readonly Dictionary<int, int> _wbRoundExpectedMatchCount = new();
-    private string? _winnersChampion;
-
-    // --- Losers bracket ---
-    private List<string> _lbCurrentSurvivors = new();
-    private string?[]? _lbPendingSurvivorsBuffer;
-    private int _nextWbRoundToMerge = 2; // los perdedores de WB Round 1 arrancan la LB directo
-    private int? _lbAwaitingWbRound;
-    private int _lbRoundCounter;
-    private string? _losersChampion;
-
-    // --- Gran final ---
-    private string? _grandFinalMatchId;
-
-    private readonly Dictionary<string, (BracketSide Origin, int Level, int Index)> _matchDestinations = new();
-    private readonly Dictionary<string, Match> _matchesById = new();
+    private readonly Dictionary<string, Node> _nodes = new();
     private readonly List<Match> _pendingMatches = new();
+    private readonly Node _grandFinal;
 
     public IReadOnlyList<Match> PendingMatches => _pendingMatches.AsReadOnly();
     public bool IsCompleted { get; private set; }
@@ -51,26 +53,30 @@ public class DoubleEliminationBracket
             throw new DomainValidationException("Se requiere un ITeamSeeder para armar el bracket.");
         }
 
+        if (teamIds.Distinct().Count() != teamIds.Count)
+        {
+            throw new DomainValidationException("La lista de equipos del bracket tiene ids repetidos.");
+        }
+
         _tournamentId = tournamentId;
 
         var seeded = seeder.Seed(teamIds);
         var bracketSize = new BracketSize(seeded.Count);
-        _rounds = bracketSize.Rounds;
+        var initialSlots = BuildInitialSlots(seeded, bracketSize);
 
-        _initialSlots = BuildInitialSlots(seeded, bracketSize);
+        _grandFinal = AddNode(GrandFinalKey, BracketSide.GrandFinal);
+        var winnersRound1 = BuildStructure(bracketSize.TotalSlots, bracketSize.Rounds);
 
-        _wbLevels = new List<string?[]>();
-        for (var level = 0; level <= _rounds; level++)
+        // Se alimenta la ronda 1 con el sorteo; los byes se resuelven solos en cascada.
+        for (var i = 0; i < winnersRound1.Length; i++)
         {
-            _wbLevels.Add(new string?[bracketSize.TotalSlots >> level]);
+            Feed(winnersRound1[i], 0, initialSlots[i * 2].TeamId);
+            Feed(winnersRound1[i], 1, initialSlots[i * 2 + 1].TeamId);
         }
-
-        RegisterWbRoundExpectedCounts(bracketSize.ByeCount);
-        ResolveLevelZero();
     }
 
     // ----------------------------------------------------------------
-    // Construcción inicial
+    // Construcción de la estructura fija
     // ----------------------------------------------------------------
 
     private static BracketSlot[] BuildInitialSlots(IReadOnlyList<string> seededTeams, BracketSize bracketSize)
@@ -80,9 +86,8 @@ public class DoubleEliminationBracket
         var byeCount = bracketSize.ByeCount;
         var teamIndex = 0;
 
-        // Reparte los byes en los primeros `byeCount` pares: como ByeCount
-        // siempre es menor a la mitad de las casillas (por construcción de
-        // BracketSize), nunca queda un par de "bye contra bye".
+        // Los byes van en los primeros `byeCount` pares. Como ByeCount siempre es
+        // menor a la mitad de las casillas, nunca queda un par "bye contra bye".
         for (var pair = 0; pair < pairCount; pair++)
         {
             slots[pair * 2] = BracketSlot.ForTeam(seededTeams[teamIndex++]);
@@ -94,231 +99,156 @@ public class DoubleEliminationBracket
         return slots;
     }
 
-    private void RegisterWbRoundExpectedCounts(int byeCount)
+    // Crea todos los nodos y los conecta. Regresa los nodos de la ronda 1 del winners.
+    private Node[] BuildStructure(int totalSlots, int rounds)
     {
-        for (var level = 0; level < _rounds; level++)
+        // Winners: ronda r (1..k) tiene totalSlots / 2^r partidos
+        var wb = new Node[rounds + 1][];
+        for (var r = 1; r <= rounds; r++)
         {
-            _wbRoundExpectedMatchCount[level + 1] = _wbLevels[level].Length / 2;
+            wb[r] = new Node[totalSlots >> r];
+            for (var i = 0; i < wb[r].Length; i++)
+            {
+                wb[r][i] = AddNode($"wb-r{r}-m{i}", BracketSide.Winners);
+            }
         }
 
-        // El Round 1 real tiene menos partidos que pares totales (los byes no juegan).
-        _wbRoundExpectedMatchCount[1] -= byeCount;
+        // Losers: 2k-2 rondas (con 2 equipos no hay losers)
+        var lbRounds = Math.Max(0, 2 * rounds - 2);
+        var lb = new Node[lbRounds + 1][];
+        for (var l = 1; l <= lbRounds; l++)
+        {
+            lb[l] = new Node[LosersRoundSize(totalSlots, l)];
+            for (var i = 0; i < lb[l].Length; i++)
+            {
+                lb[l][i] = AddNode($"lb-r{l}-m{i}", BracketSide.Losers);
+            }
+        }
+
+        // --- Conexiones del winners ---
+        for (var r = 1; r <= rounds; r++)
+        {
+            for (var i = 0; i < wb[r].Length; i++)
+            {
+                var node = wb[r][i];
+
+                // Ganador: siguiente ronda del winners, o gran final (lado local)
+                node.WinnerTo = r == rounds ? (_grandFinal, 0) : (wb[r + 1][i / 2], i % 2);
+
+                // Perdedor: baja al losers
+                if (rounds == 1)
+                {
+                    node.LoserTo = (_grandFinal, 1); // con 2 equipos el que pierde va directo a la gran final
+                }
+                else if (r == 1)
+                {
+                    node.LoserTo = (lb[1][i / 2], i % 2);
+                }
+                else
+                {
+                    // Drop-in: entra como visitante. Se invierte el orden en rondas pares
+                    // para que no se repita tan pronto un cruce que ya se jugó.
+                    var dropIn = lb[2 * (r - 1)];
+                    var target = r % 2 == 0 ? dropIn.Length - 1 - i : i;
+                    node.LoserTo = (dropIn[target], 1);
+                }
+            }
+        }
+
+        // --- Conexiones del losers (el perdedor queda eliminado) ---
+        for (var l = 1; l <= lbRounds; l++)
+        {
+            for (var i = 0; i < lb[l].Length; i++)
+            {
+                var node = lb[l][i];
+
+                if (l == lbRounds)
+                {
+                    node.WinnerTo = (_grandFinal, 1); // final de losers -> gran final (lado visitante)
+                }
+                else if (l % 2 == 1)
+                {
+                    node.WinnerTo = (lb[l + 1][i], 0); // ronda "entre ellos" -> drop-in, como local
+                }
+                else
+                {
+                    node.WinnerTo = (lb[l + 1][i / 2], i % 2); // drop-in -> siguiente ronda "entre ellos"
+                }
+            }
+        }
+
+        return wb[1];
     }
 
-    private void ResolveLevelZero()
+    // LB 1 y LB 2 tienen totalSlots/4 partidos; cada par de rondas siguiente, la mitad.
+    private static int LosersRoundSize(int totalSlots, int losersRound)
+        => totalSlots >> ((losersRound + 1) / 2 + 1);
+
+    private Node AddNode(string key, BracketSide side)
     {
-        var pairCount = _initialSlots.Length / 2;
-
-        for (var pair = 0; pair < pairCount; pair++)
-        {
-            var slotA = _initialSlots[pair * 2];
-            var slotB = _initialSlots[pair * 2 + 1];
-
-            if (slotA.IsBye)
-            {
-                AdvanceWinnerBracketWinner(level: 1, index: pair, teamId: slotB.TeamId!);
-            }
-            else if (slotB.IsBye)
-            {
-                AdvanceWinnerBracketWinner(level: 1, index: pair, teamId: slotA.TeamId!);
-            }
-            else
-            {
-                CreateWinnersMatch(level: 0, index: pair, homeTeamId: slotA.TeamId!, visitorTeamId: slotB.TeamId!);
-            }
-        }
+        var node = new Node(key, side);
+        _nodes[key] = node;
+        return node;
     }
 
     // ----------------------------------------------------------------
-    // Winners bracket: creación y avance
+    // Avance: un lado de un partido queda definido (equipo o bye)
     // ----------------------------------------------------------------
 
-    private void CreateWinnersMatch(int level, int index, string homeTeamId, string visitorTeamId)
+    private void Feed(Node node, int side, string? teamId)
     {
-        var matchId = $"wb-r{level + 1}-m{index}";
-        var match = new Match(matchId, _tournamentId, homeTeamId, visitorTeamId);
-
-        _matchesById[matchId] = match;
-        _matchDestinations[matchId] = (BracketSide.Winners, level, index);
-        _pendingMatches.Add(match);
-    }
-
-    private void AdvanceWinnerBracketWinner(int level, int index, string teamId)
-    {
-        _wbLevels[level][index] = teamId;
-
-        if (level == _rounds)
+        if (node.Resolved[side])
         {
-            _winnersChampion = teamId;
-            TryCreateGrandFinal();
-            return;
+            throw new InvalidOperationException($"El lado {side} del partido '{node.Key}' ya estaba definido.");
         }
 
-        TryCreateNextWinnersMatch(level, index);
-    }
+        node.Teams[side] = teamId;
+        node.Resolved[side] = true;
 
-    private void TryCreateNextWinnersMatch(int level, int filledIndex)
-    {
-        var pairIndex = filledIndex / 2;
-        var siblingIndex = pairIndex * 2 == filledIndex ? filledIndex + 1 : filledIndex - 1;
-        var levelArray = _wbLevels[level];
-
-        if (levelArray[siblingIndex] is null)
+        if (!node.Resolved[0] || !node.Resolved[1])
         {
-            return; // el rival de este slot todavía no se conoce
+            return; // falta conocer al rival
         }
 
-        CreateWinnersMatch(level, pairIndex, levelArray[pairIndex * 2]!, levelArray[pairIndex * 2 + 1]!);
-    }
+        var home = node.Teams[0];
+        var visitor = node.Teams[1];
 
-    // ----------------------------------------------------------------
-    // Losers bracket: alimentación y avance
-    // ----------------------------------------------------------------
-
-    private void AddWbLoser(int wbRound, string teamId)
-    {
-        if (!_wbRoundLosers.TryGetValue(wbRound, out var list))
+        if (home is not null && visitor is not null)
         {
-            list = new List<string>();
-            _wbRoundLosers[wbRound] = list;
-        }
-
-        list.Add(teamId);
-
-        if (list.Count != _wbRoundExpectedMatchCount[wbRound])
-        {
-            return;
-        }
-
-        if (wbRound == 1)
-        {
-            StartLbRound(entrants: list, isDropIn: false, wbNewcomers: null, wbRoundLabel: null);
-        }
-        else if (_lbAwaitingWbRound == wbRound)
-        {
-            AdvanceLosersBracket();
-        }
-    }
-
-    private void AdvanceLosersBracket()
-    {
-        if (_lbCurrentSurvivors.Count == 1 && _nextWbRoundToMerge > _rounds)
-        {
-            _losersChampion = _lbCurrentSurvivors[0];
-            TryCreateGrandFinal();
-            return;
-        }
-
-        if (_nextWbRoundToMerge <= _rounds)
-        {
-            // Si hay mas sobrevivientes que equipos por bajar del winners,
-            // primero juegan entre ellos; asi nadie pasa gratis al drop-in.
-            if (_lbCurrentSurvivors.Count > _wbRoundExpectedMatchCount[_nextWbRoundToMerge])
-            {
-                StartLbRound(_lbCurrentSurvivors, isDropIn: false, wbNewcomers: null, wbRoundLabel: null);
-                return;
-            }
-
-            if (_wbRoundLosers.TryGetValue(_nextWbRoundToMerge, out var newcomers) &&
-                newcomers.Count == _wbRoundExpectedMatchCount[_nextWbRoundToMerge])
-            {
-                var mergeRound = _nextWbRoundToMerge;
-                _nextWbRoundToMerge++;
-                _lbAwaitingWbRound = null;
-                StartLbRound(_lbCurrentSurvivors, isDropIn: true, wbNewcomers: newcomers, wbRoundLabel: mergeRound);
-            }
-            else
-            {
-                _lbAwaitingWbRound = _nextWbRoundToMerge;
-            }
-
-            return;
-        }
-
-        if (_lbCurrentSurvivors.Count > 1)
-        {
-            StartLbRound(_lbCurrentSurvivors, isDropIn: false, wbNewcomers: null, wbRoundLabel: null);
-        }
-    }
-
-    private void StartLbRound(List<string> entrants, bool isDropIn, List<string>? wbNewcomers, int? wbRoundLabel)
-    {
-        var pairCount = isDropIn ? Math.Min(entrants.Count, wbNewcomers!.Count) : entrants.Count / 2;
-        var totalSurvivors = isDropIn
-            ? Math.Max(entrants.Count, wbNewcomers!.Count)
-            : pairCount + entrants.Count % 2;
-
-        var buffer = new string?[totalSurvivors];
-        var roundLabel = isDropIn ? $"lb-dropin-{wbRoundLabel}" : $"lb-round-{_lbRoundCounter++}";
-
-        for (var i = 0; i < pairCount; i++)
-        {
-            var home = entrants[i];
-            var visitor = isDropIn ? wbNewcomers![i] : entrants[pairCount + i];
-            var matchId = $"{roundLabel}-m{i}";
-            var match = new Match(matchId, _tournamentId, home, visitor);
-
-            _matchesById[matchId] = match;
-            _matchDestinations[matchId] = (BracketSide.Losers, 0, i);
+            var match = new Match(node.Key, _tournamentId, home, visitor);
+            node.Match = match;
             _pendingMatches.Add(match);
-        }
-
-        // Sobrantes (solo pueden existir si hubo un número impar en algún
-        // punto anterior del bracket, típicamente por byes): avanzan directo.
-        var carryIndex = pairCount;
-        if (isDropIn)
-        {
-            for (var i = pairCount; i < entrants.Count; i++) buffer[carryIndex++] = entrants[i];
-            for (var i = pairCount; i < wbNewcomers!.Count; i++) buffer[carryIndex++] = wbNewcomers[i];
-        }
-        else if (entrants.Count % 2 == 1)
-        {
-            buffer[carryIndex] = entrants[^1];
-        }
-
-        _lbPendingSurvivorsBuffer = buffer;
-
-        if (Array.TrueForAll(buffer, v => v is not null))
-        {
-            CompleteLbRound(buffer!.ToList()!);
-        }
-    }
-
-    private void CompleteLbRound(List<string> survivors)
-    {
-        _lbCurrentSurvivors = survivors;
-        _lbPendingSurvivorsBuffer = null;
-        AdvanceLosersBracket();
-    }
-
-    // ----------------------------------------------------------------
-    // Gran final
-    // ----------------------------------------------------------------
-
-    private void TryCreateGrandFinal()
-    {
-        if (_winnersChampion is null || _losersChampion is null || _grandFinalMatchId is not null)
-        {
             return;
         }
 
-        _grandFinalMatchId = "grand-final";
-        var match = new Match(_grandFinalMatchId, _tournamentId, _winnersChampion, _losersChampion);
+        // Hay al menos un bye: el equipo que exista avanza sin jugar y no hay perdedor.
+        Advance(node, winnerTeamId: home ?? visitor, loserTeamId: null);
+    }
 
-        _matchesById[_grandFinalMatchId] = match;
-        _matchDestinations[_grandFinalMatchId] = (BracketSide.GrandFinal, 0, 0);
-        _pendingMatches.Add(match);
+    private void Advance(Node node, string? winnerTeamId, string? loserTeamId)
+    {
+        node.IsDone = true;
+
+        if (node.WinnerTo is { } winnerTo)
+        {
+            Feed(winnerTo.Node, winnerTo.Side, winnerTeamId);
+        }
+
+        if (node.LoserTo is { } loserTo)
+        {
+            Feed(loserTo.Node, loserTo.Side, loserTeamId);
+        }
     }
 
     // ----------------------------------------------------------------
-    // Reconstruccion desde la base de datos
+    // Reconstrucción desde la base de datos
     // ----------------------------------------------------------------
 
     /// <summary>
-    /// Arma el bracket con el orden ya sorteado y vuelve a aplicar los
-    /// resultados guardados. Los resultados deben venir en el MISMO orden
-    /// en que se reportaron, porque el emparejamiento del losers depende
-    /// del orden en que llegan los perdedores.
+    /// Arma el bracket con el orden ya sorteado y vuelve a aplicar los resultados
+    /// guardados. Con la estructura fija el orden de los resultados no cambia el
+    /// bracket, pero cada partido debe venir después de los que lo alimentan
+    /// (el orden en que se reportaron siempre cumple eso).
     /// </summary>
     public static DoubleEliminationBracket Replay(
         string tournamentId,
@@ -335,7 +265,7 @@ public class DoubleEliminationBracket
         return bracket;
     }
 
-    // No baraja: el orden ya se sorteo al iniciar el torneo
+    // No baraja: el orden ya se sorteó al iniciar el torneo
     private sealed class KeepOrderSeeder : ITeamSeeder
     {
         public IReadOnlyList<string> Seed(IReadOnlyList<string> teamIds) => teamIds;
@@ -347,52 +277,61 @@ public class DoubleEliminationBracket
 
     public void ReportResult(string matchId, Winner winner)
     {
-        if (!_matchesById.TryGetValue(matchId, out var match) || !_pendingMatches.Contains(match))
+        if (!_nodes.TryGetValue(matchId, out var node) || node.Match is null || node.IsDone)
         {
             throw new DomainValidationException($"No hay un partido pendiente con id '{matchId}'.");
         }
 
-        var (origin, level, index) = _matchDestinations[matchId];
+        var match = node.Match;
         var winnerTeamId = winner == Winner.Home ? match.HomeTeamId : match.VisitorTeamId;
         var loserTeamId = winner == Winner.Home ? match.VisitorTeamId : match.HomeTeamId;
 
         _pendingMatches.Remove(match);
 
-        switch (origin)
+        switch (node.Side)
         {
-            case BracketSide.Winners:
-                AdvanceWinnerBracketWinner(level + 1, index, winnerTeamId);
-                AddWbLoser(level + 1, loserTeamId);
-                break;
-
-            case BracketSide.Losers:
-                _lbPendingSurvivorsBuffer![index] = winnerTeamId;
-                if (Array.TrueForAll(_lbPendingSurvivorsBuffer, v => v is not null))
-                {
-                    CompleteLbRound(_lbPendingSurvivorsBuffer!.ToList()!);
-                }
-                break;
-
             case BracketSide.GrandFinal:
-                if (winnerTeamId == _winnersChampion)
+                node.IsDone = true;
+                // Lado 0 = campeón del winners (invicto). Si gana, se acaba; si no, desempate.
+                if (winnerTeamId == node.Teams[0])
                 {
-                    IsCompleted = true;
-                    ChampionTeamId = winnerTeamId;
+                    Finish(winnerTeamId);
                 }
                 else
                 {
-                    var resetId = "grand-final-reset";
-                    var resetMatch = new Match(resetId, _tournamentId, winnerTeamId, loserTeamId);
-                    _matchesById[resetId] = resetMatch;
-                    _matchDestinations[resetId] = (BracketSide.GrandFinalReset, 0, 0);
-                    _pendingMatches.Add(resetMatch);
+                    var reset = AddNode(GrandFinalResetKey, BracketSide.GrandFinalReset);
+                    Feed(reset, 0, winnerTeamId);
+                    Feed(reset, 1, loserTeamId);
                 }
                 break;
 
             case BracketSide.GrandFinalReset:
-                IsCompleted = true;
-                ChampionTeamId = winnerTeamId;
+                node.IsDone = true;
+                Finish(winnerTeamId);
+                break;
+
+            default:
+                Advance(node, winnerTeamId, loserTeamId);
                 break;
         }
+    }
+
+    private void Finish(string championTeamId)
+    {
+        IsCompleted = true;
+        ChampionTeamId = championTeamId;
+    }
+
+    // Un partido del bracket: sus dos lados (equipo o bye) y a dónde van ganador y perdedor.
+    private sealed class Node(string key, BracketSide side)
+    {
+        public string Key { get; } = key;
+        public BracketSide Side { get; } = side;
+        public string?[] Teams { get; } = new string?[2];
+        public bool[] Resolved { get; } = new bool[2];
+        public (Node Node, int Side)? WinnerTo { get; set; }
+        public (Node Node, int Side)? LoserTo { get; set; }
+        public Match? Match { get; set; }
+        public bool IsDone { get; set; }
     }
 }

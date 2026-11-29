@@ -1,3 +1,7 @@
+> **Guías:** [levantar todo desde cero con contenedores](docs/levantar-desde-cero.md) ·
+> [operación diaria y consultas a la base](docs/operacion-y-consultas.md) (últimos campeones, ganadores, rankings,
+> y monitoreo con Grafana, Prometheus y Locust vía `docker-compose.monitoring.yml`).
+
 Como levantar el proyecto:
 
 1. En fedora crea la carpeta del proyecto y entra en ella
@@ -29,8 +33,8 @@ CSS y JavaScript sin librerías ni paso de compilación).
 2. Abre http://localhost:8081 (o http://localhost:5075 si corres `dotnet` fuera del contenedor).
 3. Flujo:
    - **Equipos:** crea equipos o pulsa "Generar equipos de ejemplo" (8, 16 o 32).
-   - **Torneo:** crea un torneo indicando cuántos equipos participan; los grupos
-     se calculan solos. Selecciona equipos, pulsa "Inscribir equipos" y luego "Iniciar torneo".
+   - **Torneo:** crea un torneo; siempre es de 32 equipos (4 grupos de 8). Selecciona
+     los 32 equipos, pulsa "Inscribir equipos" y luego "Iniciar torneo".
    - **Bracket:** haz clic en un partido pendiente para capturar el marcador.
      "Simular ronda" y "Simular todo" reportan marcadores al azar para demos.
 

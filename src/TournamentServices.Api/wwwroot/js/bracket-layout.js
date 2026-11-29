@@ -1,17 +1,20 @@
 // La API solo crea un partido cuando ya conoce a sus dos equipos. Para dibujar las casillas
-// futuras, aquí se corre la misma lógica de Domain/Brackets/DoubleEliminationBracket.cs con
-// equipos de mentira. Qué partidos existen no depende de quién gane ni del orden de los
-// resultados, por eso basta con una corrida. Si cambia esa lógica en el backend, este
-// archivo tiene que cambiar igual.
+// futuras, aquí se arma la misma estructura FIJA de Domain/Brackets/DoubleEliminationBracket.cs:
+// qué partidos existen y de dónde sale cada lado depende solo del número de equipos, no de quién
+// gane ni del orden de los resultados. Si cambia esa estructura en el backend, este archivo
+// tiene que cambiar igual.
 
 export function layoutFor(teamCount) {
   if (!Number.isInteger(teamCount) || teamCount < 2) throw new Error('Se necesitan al menos 2 equipos.');
-  const sim = new StructureSimulator(teamCount);
-  sim.run();
-  return sim.toLayout();
+  return new Structure(teamCount).toLayout();
 }
 
-class StructureSimulator {
+// Fuentes de un lado de un partido:
+//   { kind: 'seed', seedIndex }   equipo del sorteo (solo ronda 1 del winners)
+//   { kind: 'bye' }               casilla vacía
+//   { kind: 'winner', key }       ganador del partido `key`
+//   { kind: 'loser', key }        perdedor del partido `key`
+class Structure {
   constructor(n) {
     let total = 1;
     while (total < n) total *= 2;
@@ -19,178 +22,126 @@ class StructureSimulator {
     this.totalSlots = total;
     this.rounds = Math.log2(total);
     this.byeCount = total - n;
+    this.lbRoundCount = Math.max(0, 2 * this.rounds - 2);
+    this.nodes = new Map();
 
-    this.wb = [];
-    for (let level = 0; level <= this.rounds; level++) this.wb.push(new Array(total >> level).fill(null));
-    this.expected = {};
-    for (let level = 0; level < this.rounds; level++) this.expected[level + 1] = this.wb[level].length / 2;
-    this.expected[1] -= this.byeCount;
-
-    this.wbLosers = {};
-    this.wbChampion = null;
-    this.lbChampion = null;
-    this.lbSurvivors = [];
-    this.lbBuffer = null;
-    this.nextMerge = 2;
-    this.lbAwaiting = null;
-    this.lbCounter = 0;
-    this.gfCreated = false;
-
-    this.matches = new Map();
-    this.pending = [];
-    this.created = [];
-    this.lbRounds = [];
+    this.buildWinners();
+    this.buildLosers();
+    this.resolveByes();
   }
 
-  // Se respeta el orden sorteado tal cual, igual que el KeepOrderSeeder del backend.
-  run() {
-    const pairCount = this.totalSlots / 2;
-    let teamIndex = 0;
-    const slots = [];
-    for (let pair = 0; pair < pairCount; pair++) {
-      slots.push(`T${teamIndex++}`);
-      slots.push(pair < this.byeCount ? null : `T${teamIndex++}`);
+  add(key, side, round, index, sources) {
+    const node = { key, side, round, index, sources, kind: 'match' };
+    this.nodes.set(key, node);
+    return node;
+  }
+
+  buildWinners() {
+    // Ronda 1: los primeros byeCount pares tienen bye; el sorteo se reparte en orden.
+    let seed = 0;
+    for (let i = 0; i < this.totalSlots / 2; i++) {
+      const home = { kind: 'seed', seedIndex: seed++ };
+      const visitor = i < this.byeCount ? { kind: 'bye' } : { kind: 'seed', seedIndex: seed++ };
+      this.add(`wb-r1-m${i}`, 'W', 1, i, [home, visitor]);
     }
-    for (let pair = 0; pair < pairCount; pair++) {
-      const a = slots[pair * 2];
-      const b = slots[pair * 2 + 1];
-      if (b === null) this.advanceWinner(1, pair, a);
-      else this.createWinners(0, pair, a, b);
-    }
-    // Siempre gana el local; así se recorre toda la estructura sin llegar al desempate.
-    let guard = this.n * 4 + 10;
-    while (this.pending.length > 0 && guard-- > 0) {
-      this.report(this.pending[0]);
-    }
-  }
-
-  add(key, home, visitor, side, level, index) {
-    this.matches.set(key, { home, visitor, side, level, index });
-    this.pending.push(key);
-    this.created.push(key);
-  }
-
-  createWinners(level, index, home, visitor) {
-    this.add(`wb-r${level + 1}-m${index}`, home, visitor, 'W', level, index);
-  }
-
-  advanceWinner(level, index, team) {
-    this.wb[level][index] = team;
-    if (level === this.rounds) { this.wbChampion = team; this.tryGrandFinal(); return; }
-    const pair = Math.floor(index / 2);
-    const sibling = pair * 2 === index ? index + 1 : index - 1;
-    if (this.wb[level][sibling] === null) return;
-    this.createWinners(level, pair, this.wb[level][pair * 2], this.wb[level][pair * 2 + 1]);
-  }
-
-  addWbLoser(round, team) {
-    (this.wbLosers[round] ??= []).push(team);
-    const list = this.wbLosers[round];
-    if (list.length !== this.expected[round]) return;
-    if (round === 1) this.startLb(list, false, null, null);
-    else if (this.lbAwaiting === round) this.advanceLb();
-  }
-
-  advanceLb() {
-    const s = this.lbSurvivors;
-    if (s.length === 1 && this.nextMerge > this.rounds) { this.lbChampion = s[0]; this.tryGrandFinal(); return; }
-    if (this.nextMerge <= this.rounds) {
-      if (s.length > this.expected[this.nextMerge]) { this.startLb(s, false, null, null); return; }
-      const newcomers = this.wbLosers[this.nextMerge];
-      if (newcomers && newcomers.length === this.expected[this.nextMerge]) {
-        const mergeRound = this.nextMerge++;
-        this.lbAwaiting = null;
-        this.startLb(s, true, newcomers, mergeRound);
-      } else {
-        this.lbAwaiting = this.nextMerge;
+    for (let r = 2; r <= this.rounds; r++) {
+      for (let i = 0; i < this.totalSlots >> r; i++) {
+        this.add(`wb-r${r}-m${i}`, 'W', r, i, [
+          { kind: 'winner', key: `wb-r${r - 1}-m${i * 2}` },
+          { kind: 'winner', key: `wb-r${r - 1}-m${i * 2 + 1}` },
+        ]);
       }
-      return;
     }
-    if (s.length > 1) this.startLb(s, false, null, null);
   }
 
-  startLb(entrants, isDropIn, newcomers, wbRound) {
-    const pairCount = isDropIn ? Math.min(entrants.length, newcomers.length) : Math.floor(entrants.length / 2);
-    const total = isDropIn ? Math.max(entrants.length, newcomers.length) : pairCount + (entrants.length % 2);
-    const label = isDropIn ? `lb-dropin-${wbRound}` : `lb-round-${this.lbCounter++}`;
-    const buffer = new Array(total).fill(null);
-
-    for (let i = 0; i < pairCount; i++) {
-      const visitor = isDropIn ? newcomers[i] : entrants[pairCount + i];
-      this.add(`${label}-m${i}`, entrants[i], visitor, 'L', 0, i);
-    }
-    let carry = pairCount;
-    if (isDropIn) {
-      for (let i = pairCount; i < entrants.length; i++) buffer[carry++] = entrants[i];
-      for (let i = pairCount; i < newcomers.length; i++) buffer[carry++] = newcomers[i];
-    } else if (entrants.length % 2 === 1) {
-      buffer[carry] = entrants[entrants.length - 1];
-    }
-    this.lbRounds.push({ label, isDropIn, wbRound, matchCount: pairCount, carries: total - pairCount });
-
-    this.lbBuffer = buffer;
-    if (buffer.every((v) => v !== null)) this.completeLb([...buffer]);
+  losersRoundSize(l) {
+    return this.totalSlots >> (Math.floor((l + 1) / 2) + 1);
   }
 
-  completeLb(survivors) {
-    this.lbSurvivors = survivors;
-    this.lbBuffer = null;
-    this.advanceLb();
-  }
-
-  tryGrandFinal() {
-    if (!this.wbChampion || !this.lbChampion || this.gfCreated) return;
-    this.gfCreated = true;
-    this.add('grand-final', this.wbChampion, this.lbChampion, 'GF', 0, 0);
-  }
-
-  report(key) {
-    const m = this.matches.get(key);
-    this.pending.splice(this.pending.indexOf(key), 1);
-    const winner = m.home;
-    const loser = m.visitor;
-    if (m.side === 'W') {
-      this.advanceWinner(m.level + 1, m.index, winner);
-      this.addWbLoser(m.level + 1, loser);
-    } else if (m.side === 'L') {
-      this.lbBuffer[m.index] = winner;
-      if (this.lbBuffer.every((v) => v !== null)) this.completeLb([...this.lbBuffer]);
+  buildLosers() {
+    for (let l = 1; l <= this.lbRoundCount; l++) {
+      const size = this.losersRoundSize(l);
+      for (let i = 0; i < size; i++) {
+        let sources;
+        if (l === 1) {
+          sources = [{ kind: 'loser', key: `wb-r1-m${i * 2}` }, { kind: 'loser', key: `wb-r1-m${i * 2 + 1}` }];
+        } else if (l % 2 === 0) {
+          // Drop-in: el ganador del losers anterior (local) contra el que baja de WB ronda r.
+          // En rondas pares de winners el orden de bajada va invertido, igual que en el backend.
+          const r = l / 2 + 1;
+          const wbIndex = r % 2 === 0 ? size - 1 - i : i;
+          sources = [{ kind: 'winner', key: `lb-r${l - 1}-m${i}` }, { kind: 'loser', key: `wb-r${r}-m${wbIndex}` }];
+        } else {
+          sources = [{ kind: 'winner', key: `lb-r${l - 1}-m${i * 2}` }, { kind: 'winner', key: `lb-r${l - 1}-m${i * 2 + 1}` }];
+        }
+        this.add(`lb-r${l}-m${i}`, 'L', l, i, sources);
+      }
     }
+  }
+
+  // Marca qué partidos no se juegan porque les llega un bye. Los nodos se crearon en orden
+  // de dependencia (winners, luego losers por ronda), así que basta una pasada.
+  resolveByes() {
+    for (const node of this.nodes.values()) {
+      const byes = node.sources.map((s) => this.isBye(s));
+      if (byes[0] && byes[1]) node.kind = 'void';
+      else if (byes[0] || byes[1]) node.kind = node.side === 'W' ? 'bye' : 'carry';
+    }
+  }
+
+  // ¿Esta fuente nunca va a traer un equipo?
+  isBye(source) {
+    if (source.kind === 'bye') return true;
+    if (source.kind === 'seed') return false;
+    const node = this.nodes.get(source.key);
+    if (source.kind === 'loser') return node.kind !== 'match';
+    return node.kind === 'void';
   }
 
   toLayout() {
+    const nodes = [...this.nodes.values()];
+
     const winners = [];
     for (let r = 1; r <= this.rounds; r++) {
-      const slotCount = this.totalSlots >> r;
-      const slots = [];
-      for (let i = 0; i < slotCount; i++) {
-        const key = `wb-r${r}-m${i}`;
-        // En la ronda 1 los primeros byeCount pares no juegan: ese equipo pasa directo.
-        const isBye = r === 1 && i < this.byeCount;
-        slots.push({ key, index: i, kind: isBye ? 'bye' : 'match', byeSeedIndex: isBye ? i : null });
-      }
+      const slots = nodes.filter((n) => n.side === 'W' && n.round === r).map((n) => ({
+        key: n.key,
+        index: n.index,
+        kind: n.kind === 'match' ? 'match' : 'bye',
+        // En un par con bye el equipo del sorteo (lado local) pasa directo.
+        byeSeedIndex: n.kind === 'match' ? null : n.sources[0].seedIndex,
+        sources: n.sources,
+      }));
       winners.push({ id: `wb-r${r}`, title: winnersTitle(r, this.rounds), slots });
     }
 
-    // Con 2 equipos queda una ronda de losers sin partidos, solo con un pase libre, y no se dibuja.
-    const lbRounds = this.lbRounds.filter((round) => round.matchCount > 0);
-    let lbNumber = 0;
-    const losers = lbRounds.map((round) => {
-      lbNumber++;
-      const slots = [];
-      for (let i = 0; i < round.matchCount; i++) slots.push({ key: `${round.label}-m${i}`, index: i, kind: 'match' });
-      for (let i = 0; i < round.carries; i++) slots.push({ key: null, index: round.matchCount + i, kind: 'carry' });
-      const title = round === lbRounds[lbRounds.length - 1] ? 'Final de losers' : `Losers ${lbNumber}`;
-      return { id: round.label, title, note: round.isDropIn ? `Entran los que pierden la ronda ${round.wbRound} de winners` : null, slots };
-    });
+    // Una ronda de losers sin ningún partido real (solo pases libres) no se dibuja.
+    const losers = [];
+    for (let l = 1; l <= this.lbRoundCount; l++) {
+      const roundNodes = nodes.filter((n) => n.side === 'L' && n.round === l);
+      if (!roundNodes.some((n) => n.kind === 'match')) continue;
+      const isDropIn = l % 2 === 0;
+      losers.push({
+        id: `lb-r${l}`,
+        title: l === this.lbRoundCount ? 'Final de losers' : `Losers ${l}`,
+        note: isDropIn ? `Entran los que pierden la ronda ${l / 2 + 1} de winners` : null,
+        slots: roundNodes.filter((n) => n.kind !== 'void').map((n) => ({
+          key: n.key, index: n.index, kind: n.kind, sources: n.sources,
+        })),
+      });
+    }
+
+    const lbChampion = this.lbRoundCount === 0
+      ? { kind: 'loser', key: 'wb-r1-m0' }
+      : { kind: 'winner', key: `lb-r${this.lbRoundCount}-m0` };
+    const gfSources = [{ kind: 'winner', key: `wb-r${this.rounds}-m0` }, lbChampion];
 
     const final = [
-      { id: 'grand-final', title: 'Gran final', slots: [{ key: 'grand-final', index: 0, kind: 'match' }] },
+      { id: 'grand-final', title: 'Gran final', slots: [{ key: 'grand-final', index: 0, kind: 'match', sources: gfSources }] },
       { id: 'grand-final-reset', title: 'Final de desempate', slots: [{ key: 'grand-final-reset', index: 0, kind: 'reset' }] },
     ];
 
-    const keys = new Set(this.created);
-    keys.add('grand-final-reset');
+    const matchKeys = nodes.filter((n) => n.kind === 'match').map((n) => n.key);
+    const keys = new Set([...matchKeys, 'grand-final', 'grand-final-reset']);
     return {
       teamCount: this.n,
       byeCount: this.byeCount,
@@ -199,7 +150,8 @@ class StructureSimulator {
       losers,
       final,
       keys,
-      baseMatchCount: this.created.length,
+      nodes: this.nodes,
+      baseMatchCount: matchKeys.length + 1,
     };
   }
 }
@@ -226,19 +178,52 @@ export function placeMatches(layout, matches) {
   return { byKey, others };
 }
 
+function describeKey(key) {
+  const wb = /^wb-r(\d+)-m(\d+)$/.exec(key);
+  if (wb) return `W${wb[1]} P${Number(wb[2]) + 1}`;
+  const lb = /^lb-r(\d+)-m(\d+)$/.exec(key);
+  if (lb) return `L${lb[1]} P${Number(lb[2]) + 1}`;
+  return key;
+}
+
+// Resuelve el equipo que trae una fuente, si ya se sabe. Los partidos que no se juegan
+// (por bye) se atraviesan hasta llegar al equipo que avanza sin jugar.
+function resolveSource(layout, source, byKey, seededTeamIds) {
+  if (source.kind === 'seed') return { teamId: seededTeamIds?.[source.seedIndex] ?? null, from: 'Sorteo' };
+  if (source.kind === 'bye') return { teamId: null, from: 'Sin rival' };
+
+  const node = layout.nodes.get(source.key);
+  if (node && node.kind !== 'match') {
+    if (source.kind === 'loser' || node.kind === 'void') return { teamId: null, from: 'Sin rival' };
+    const real = node.sources.find((s) => s.kind !== 'bye' && !(s.kind !== 'seed' && isVoidSource(layout, s)));
+    return real ? resolveSource(layout, real, byKey, seededTeamIds) : { teamId: null, from: 'Sin rival' };
+  }
+
+  const match = byKey.get(source.key);
+  if (match?.isCompleted && match.winner) {
+    const homeWon = match.winner === 'HOME';
+    const wantsWinner = source.kind === 'winner';
+    const teamId = wantsWinner === homeWon ? match.homeTeamId : match.visitorTeamId;
+    return { teamId, from: null };
+  }
+  return { teamId: null, from: `${source.kind === 'winner' ? 'Ganador' : 'Perdedor'} de ${describeKey(source.key)}` };
+}
+
+function isVoidSource(layout, source) {
+  const node = layout.nodes.get(source.key);
+  if (!node) return false;
+  if (source.kind === 'loser') return node.kind !== 'match';
+  return node.kind === 'void';
+}
+
+// Para dibujar una casilla que todavía no tiene partido: de dónde sale cada lado.
+export function slotFeeders(layout, slot, byKey, seededTeamIds) {
+  if (!slot.sources) return null;
+  return slot.sources.map((source) => resolveSource(layout, source, byKey, seededTeamIds));
+}
+
+// Se conserva por compatibilidad con la vista del winners.
 export function winnersFeeders(layout, round, index, byKey, seededTeamIds) {
   if (round === 1) return null;
-  const feeder = (feederIndex) => {
-    if (round === 2) {
-      const slot = layout.winners[0].slots[feederIndex];
-      if (slot.kind === 'bye') return { teamId: seededTeamIds?.[slot.byeSeedIndex] ?? null, from: 'Pase directo' };
-    }
-    const key = `wb-r${round - 1}-m${feederIndex}`;
-    const match = byKey.get(key);
-    if (match?.isCompleted && match.winner) {
-      return { teamId: match.winner === 'HOME' ? match.homeTeamId : match.visitorTeamId, from: null };
-    }
-    return { teamId: null, from: `Ganador del partido ${feederIndex + 1}` };
-  };
-  return [feeder(index * 2), feeder(index * 2 + 1)];
+  return slotFeeders(layout, layout.winners[round - 1].slots[index], byKey, seededTeamIds);
 }

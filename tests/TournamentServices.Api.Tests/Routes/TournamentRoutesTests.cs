@@ -12,7 +12,10 @@ public class TournamentRoutesTests : TournamentApiTests
 {
     private static CreateTournamentDto NewTournament(string name = "Copa", TournamentType type = TournamentType.RoundRobin)
     {
-        return new CreateTournamentDto(name, new FormatInputDto(4, 2, type));
+        // Doble eliminación es siempre de 32 equipos: 4 grupos de 8
+        return type == TournamentType.DoubleElimination
+            ? new CreateTournamentDto(name, new FormatInputDto(8, 4, type))
+            : new CreateTournamentDto(name, new FormatInputDto(4, 2, type));
     }
 
     private Task<HttpResponseMessage> PostRawAsync(string url, string json)
@@ -122,6 +125,15 @@ public class TournamentRoutesTests : TournamentApiTests
         Assert.Empty(dto.Groups);
         Assert.Empty(dto.Matches);
         Assert.Equal($"/tournaments/{dto.Id}", response.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task Post_Regresa400SiDobleEliminacionNoEsDe32Equipos()
+    {
+        var response = await Client.PostAsJsonAsync("/tournaments",
+            new CreateTournamentDto("Copa chica", new FormatInputDto(4, 2, TournamentType.DoubleElimination)), JsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]

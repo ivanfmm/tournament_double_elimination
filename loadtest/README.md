@@ -73,15 +73,14 @@ locust -f loadtest/locustfile.py --host http://localhost:8081 \
 | Variable | Default | Descripción |
 |---|---|---|
 | `API_HOST` | `http://localhost:8081` | Host objetivo si no se usa `--host`. |
-| `TEAMS_PER_TOURNAMENT` | `8` | Equipos creados por torneo (mínimo 2). |
-| `GROUPS_PER_TOURNAMENT` | `2` | Grupos reales por torneo. |
+| `GROUPS_PER_TOURNAMENT` | `4` | Grupos por torneo. Debe dividir a 32 (1, 2, 4, 8, 16, 32): los torneos de doble eliminación son siempre de 32 equipos, así que cada ciclo crea 32 equipos y juega 62 o 63 partidos. |
 | `WAIT_MIN` / `WAIT_MAX` | `0.1` / `0.5` | Espera entre ciclos de un usuario, en segundos. |
 | `CLEANUP` | `1` | `0` deja los torneos y equipos creados para inspeccionarlos. |
 
-Ejemplo con más equipos y sin limpieza:
+Ejemplo con 2 grupos de 16 y sin limpieza:
 
 ```bash
-TEAMS_PER_TOURNAMENT=16 GROUPS_PER_TOURNAMENT=4 CLEANUP=0 \
+GROUPS_PER_TOURNAMENT=2 CLEANUP=0 \
   locust -f loadtest/locustfile.py --host http://localhost:8081
 ```
 

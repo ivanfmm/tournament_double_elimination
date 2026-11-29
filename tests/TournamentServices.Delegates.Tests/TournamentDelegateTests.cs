@@ -205,10 +205,64 @@ public class TournamentDelegateTests
     {
         var existing = AStartedTournament("t-1");
         var updated = new TournamentBuilder().WithId("t-1")
-            .WithFormat(new TournamentFormat(8, 2, TournamentType.DoubleElimination)).Build();
+            .WithFormat(new TournamentFormat(16, 2, TournamentType.DoubleElimination)).Build();
         _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(existing);
 
         await Assert.ThrowsAsync<BusinessRuleException>(() => _sut.UpdateAsync(updated));
+    }
+
+    // ---------- Doble eliminación: siempre 32 equipos ----------
+
+    [Theory]
+    [InlineData(8, 4)]
+    [InlineData(16, 2)]
+    [InlineData(32, 1)]
+    public async Task CreateAsync_DoubleEliminationWith32Places_Succeeds(int maxTeamsPerGroup, int numberOfGroups)
+    {
+        var tournament = new TournamentBuilder().WithName("Copa 32")
+            .WithFormat(new TournamentFormat(maxTeamsPerGroup, numberOfGroups, TournamentType.DoubleElimination)).Build();
+        _repositoryMock.Setup(r => r.AddAsync(It.IsAny<Tournament>())).ReturnsAsync((Tournament t) => t);
+
+        var created = await _sut.CreateAsync(tournament);
+
+        Assert.Equal(32, created.Format.Capacity);
+    }
+
+    [Theory]
+    [InlineData(4, 2)]
+    [InlineData(8, 2)]
+    [InlineData(10, 4)]
+    public async Task CreateAsync_DoubleEliminationWithoutExactly32Places_ThrowsDomainValidationException(int maxTeamsPerGroup, int numberOfGroups)
+    {
+        var tournament = new TournamentBuilder().WithName("Copa chica")
+            .WithFormat(new TournamentFormat(maxTeamsPerGroup, numberOfGroups, TournamentType.DoubleElimination)).Build();
+
+        await Assert.ThrowsAsync<DomainValidationException>(() => _sut.CreateAsync(tournament));
+        _repositoryMock.Verify(r => r.AddAsync(It.IsAny<Tournament>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreateAsync_OtherTypesAreNotForcedTo32()
+    {
+        var tournament = new TournamentBuilder().WithName("Liga")
+            .WithFormat(new TournamentFormat(4, 2, TournamentType.RoundRobin)).Build();
+        _repositoryMock.Setup(r => r.AddAsync(It.IsAny<Tournament>())).ReturnsAsync((Tournament t) => t);
+
+        var created = await _sut.CreateAsync(tournament);
+
+        Assert.Equal(8, created.Format.Capacity);
+    }
+
+    [Fact]
+    public async Task PatchAsync_DoubleEliminationFormatThatBreaks32_ThrowsDomainValidationException()
+    {
+        var existing = new TournamentBuilder().WithId("t-1")
+            .WithFormat(new TournamentFormat(8, 4, TournamentType.DoubleElimination)).Build();
+        _repositoryMock.Setup(r => r.GetByIdWithDetailsAsync("t-1")).ReturnsAsync(existing);
+
+        await Assert.ThrowsAsync<DomainValidationException>(() =>
+            _sut.PatchAsync("t-1", new TournamentPatch(NumberOfGroups: 2)));
+        _repositoryMock.Verify(r => r.UpdateAsync(It.IsAny<Tournament>()), Times.Never);
     }
 
     private static Tournament AStartedTournament(string id)

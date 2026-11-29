@@ -64,6 +64,22 @@ Thumbs.db
 docker-compose.override.yml
 docker-compose.dev.override.yml
 
+# Compose locales de monitoreo y estrés (solo para pruebas en la máquina)
+.dockerignore
+docker-compose.monitoring.yml
+docker-compose.stress.yml
+
+# Config de Prometheus/Grafana que usa docker-compose.monitoring.yml
+# (con "/" al inicio para NO ignorar kubernetes/monitoring/)
+/monitoring/
+
+# ------------------------------------------------------------------
+## Pruebas de carga (Locust)
+## ------------------------------------------------------------------
+
+# Resultados generados por las corridas (CSV, gráficas, etc.)
+loadtest/resultados/
+
 # ------------------------------------------------------------------
 ## NOTA: lo que SÍ se sube al repo (no lo agregues aquí):
 ##   - docker-compose.yml, docker-compose.dev.yml

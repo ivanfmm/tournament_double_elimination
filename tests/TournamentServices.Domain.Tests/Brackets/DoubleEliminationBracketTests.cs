@@ -224,6 +224,108 @@ public class DoubleEliminationBracketTests
             rebuilt.PendingMatches.Select(m => (m.Id, m.HomeTeamId, m.VisitorTeamId)));
     }
 
+    // ---------- Estructura fija del losers ----------
+
+    [Fact]
+    public void LosersRound1_PairingDoesNotDependOnReportOrder()
+    {
+        var teams = Enumerable.Range(1, 8).Select(i => $"t{i}").ToList();
+
+        var inOrder = new DoubleEliminationBracket("tournament-1", teams, NoOpSeeder);
+        foreach (var key in new[] { "wb-r1-m0", "wb-r1-m1", "wb-r1-m2", "wb-r1-m3" })
+        {
+            inOrder.ReportResult(key, Winner.Home);
+        }
+
+        var reversed = new DoubleEliminationBracket("tournament-1", teams, NoOpSeeder);
+        foreach (var key in new[] { "wb-r1-m3", "wb-r1-m0", "wb-r1-m2", "wb-r1-m1" })
+        {
+            reversed.ReportResult(key, Winner.Home);
+        }
+
+        Assert.Equal(LosersMatches(inOrder), LosersMatches(reversed));
+        // Perdedores de m0 (t2) y m1 (t4) juegan entre ellos; m2 (t6) y m3 (t8) entre ellos.
+        Assert.Contains(("lb-r1-m0", "t2", "t4"), LosersMatches(inOrder));
+        Assert.Contains(("lb-r1-m1", "t6", "t8"), LosersMatches(inOrder));
+    }
+
+    [Fact]
+    public void LosersMatch_IsCreatedAsSoonAsBothSidesAreKnown()
+    {
+        // No espera a que termine toda la ronda 1 del winners.
+        var teams = Enumerable.Range(1, 8).Select(i => $"t{i}").ToList();
+        var bracket = new DoubleEliminationBracket("tournament-1", teams, NoOpSeeder);
+
+        bracket.ReportResult("wb-r1-m0", Winner.Home);
+        bracket.ReportResult("wb-r1-m1", Winner.Home);
+
+        var pendingKeys = bracket.PendingMatches.Select(m => m.Id).ToList();
+        Assert.Contains("lb-r1-m0", pendingKeys);
+        Assert.Contains("wb-r1-m2", pendingKeys); // la ronda 1 sigue sin terminar
+        Assert.Contains("wb-r1-m3", pendingKeys);
+    }
+
+    [Fact]
+    public void WinnersRound2Losers_DropInReversedOrder()
+    {
+        // Con 8 equipos el perdedor de wb-r2-m0 baja a lb-r2-m1 (orden invertido)
+        // para no cruzarse de inmediato con alguien de su misma mitad.
+        var teams = Enumerable.Range(1, 8).Select(i => $"t{i}").ToList();
+        var bracket = new DoubleEliminationBracket("tournament-1", teams, NoOpSeeder);
+        foreach (var key in new[] { "wb-r1-m0", "wb-r1-m1", "wb-r1-m2", "wb-r1-m3", "lb-r1-m0", "lb-r1-m1" })
+        {
+            bracket.ReportResult(key, Winner.Home);
+        }
+
+        bracket.ReportResult("wb-r2-m0", Winner.Home); // t1 vs t3: baja t3
+
+        var dropIn = Assert.Single(bracket.PendingMatches, m => m.Id.StartsWith("lb-r2"));
+        Assert.Equal("lb-r2-m1", dropIn.Id);
+        Assert.Equal("t6", dropIn.HomeTeamId);   // ganador de lb-r1-m1
+        Assert.Equal("t3", dropIn.VisitorTeamId); // perdedor de wb-r2-m0
+    }
+
+    [Fact]
+    public void Constructor_With3Teams_ByeInLosersAdvancesWithoutPlaying()
+    {
+        // 4 casillas, 1 bye: wb-r1-m0 no se juega, así que a lb-r1-m0 solo le llega
+        // el perdedor de wb-r1-m1 y avanza directo al drop-in contra el que baje de la final.
+        var bracket = new DoubleEliminationBracket("tournament-1", new List<string> { "t1", "t2", "t3" }, NoOpSeeder);
+
+        bracket.ReportResult("wb-r1-m1", Winner.Home); // t2 gana, t3 baja
+        bracket.ReportResult("wb-r2-m0", Winner.Home); // t1 gana, t2 baja
+
+        var losersFinal = Assert.Single(bracket.PendingMatches, m => m.Id.StartsWith("lb"));
+        Assert.Equal("lb-r2-m0", losersFinal.Id);
+        Assert.Equal("t3", losersFinal.HomeTeamId);
+        Assert.Equal("t2", losersFinal.VisitorTeamId);
+    }
+
+    [Fact]
+    public void Replay_WithResultsInDifferentOrder_RebuildsSameBracket()
+    {
+        var teams = Enumerable.Range(1, 8).Select(i => $"t{i}").ToList();
+        var results = new List<(string, Winner)>
+        {
+            ("wb-r1-m0", Winner.Home), ("wb-r1-m1", Winner.Visitor),
+            ("wb-r1-m2", Winner.Home), ("wb-r1-m3", Winner.Visitor),
+        };
+
+        var a = DoubleEliminationBracket.Replay("tournament-1", teams, results);
+        var b = DoubleEliminationBracket.Replay("tournament-1", teams, Enumerable.Reverse(results).ToList());
+
+        Assert.Equal(
+            a.PendingMatches.Select(m => (m.Id, m.HomeTeamId, m.VisitorTeamId)).OrderBy(x => x.Id),
+            b.PendingMatches.Select(m => (m.Id, m.HomeTeamId, m.VisitorTeamId)).OrderBy(x => x.Id));
+    }
+
+    [Fact]
+    public void Constructor_WithDuplicateTeamIds_ThrowsDomainValidationException()
+    {
+        Assert.Throws<DomainValidationException>(() =>
+            new DoubleEliminationBracket("tournament-1", new List<string> { "t1", "t2", "t1" }, NoOpSeeder));
+    }
+
     [Fact]
     public void Replay_DoesNotShuffleSeededTeams()
     {
@@ -233,6 +335,13 @@ public class DoubleEliminationBracketTests
         Assert.Equal("t4", bracket.PendingMatches[0].HomeTeamId);
         Assert.Equal("t3", bracket.PendingMatches[0].VisitorTeamId);
     }
+
+    private static List<(string Id, string Home, string Visitor)> LosersMatches(DoubleEliminationBracket bracket)
+        => bracket.PendingMatches
+            .Where(m => m.Id.StartsWith("lb"))
+            .Select(m => (m.Id, m.HomeTeamId, m.VisitorTeamId))
+            .OrderBy(x => x.Id)
+            .ToList();
 
     private static void PlayByHomeTeamId(DoubleEliminationBracket bracket, string expectedWinnerTeamId)
     {
