@@ -11,8 +11,12 @@ public class TournamentDelegate(ITournamentRepository tournamentRepository, IGro
         => await tournamentRepository.GetByIdWithDetailsAsync(id)
            ?? throw new NotFoundException($"Torneo '{id}' no encontrado.");
 
-    public Task<IReadOnlyList<Tournament>> GetAllAsync()
-        => tournamentRepository.GetAllAsync();
+    public async Task<IReadOnlyList<Tournament>> GetPageAsync(int page, int pageSize)
+    {
+        Paging.Validate(page, pageSize);
+        var skip = Paging.Skip(page, pageSize);
+        return skip is null ? Array.Empty<Tournament>() : await tournamentRepository.GetPageAsync(skip.Value, pageSize);
+    }
 
     public async Task<Tournament> CreateAsync(Tournament tournament)
     {

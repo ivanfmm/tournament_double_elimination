@@ -21,7 +21,7 @@ public class BracketDelegateTests
     private readonly Mock<ITeamSeeder> _seederMock = new();
     private readonly IBracketDelegate _delegate;
 
-    // "Base de datos" de partidos para los tests: AddAsync agrega aqui y
+    // "Base de datos" de partidos para los tests: AddRangeAsync agrega aqui y
     // GetByTournamentAsync regresa una copia, como lo haria el repositorio.
     private readonly List<Match> _savedMatches = new();
 
@@ -37,8 +37,9 @@ public class BracketDelegateTests
             .Returns((IReadOnlyList<string> teamIds) => teamIds);
 
         _matchRepoMock
-            .Setup(r => r.AddAsync(It.IsAny<Match>()))
-            .ReturnsAsync((Match m) => { _savedMatches.Add(m); return m; });
+            .Setup(r => r.AddRangeAsync(It.IsAny<IEnumerable<Match>>()))
+            .Callback((IEnumerable<Match> ms) => _savedMatches.AddRange(ms))
+            .Returns(Task.CompletedTask);
 
         _matchRepoMock
             .Setup(r => r.GetByTournamentAsync(It.IsAny<string>()))
@@ -50,7 +51,14 @@ public class BracketDelegateTests
             _groupRepoMock.Object,
             _matchRepoMock.Object,
             _teamRepoMock.Object,
-            _seederMock.Object);
+            _seederMock.Object,
+            new PassThroughTransactionRunner());
+    }
+
+    // Runner falso: solo ejecuta work (las transacciones reales se prueban contra Postgres).
+    private sealed class PassThroughTransactionRunner : ITransactionRunner
+    {
+        public Task<T> RunAsync<T>(Func<Task<T>> work) => work();
     }
 
     private Tournament GivenTournament(string id = "t-1", TournamentType type = TournamentType.DoubleElimination, params string[] teamIds)
@@ -114,12 +122,43 @@ public class BracketDelegateTests
     }
 
     [Fact]
+    public async Task StartAsync_SavesNewMatchesWithOneAddRangeCall()
+    {
+        Given32TeamTournament();
+
+        await _delegate.StartAsync("t-1");
+
+        _matchRepoMock.Verify(
+            r => r.AddRangeAsync(It.Is<IEnumerable<Match>>(ms => ms.Count() == 16)),
+            Times.Once);
+        _matchRepoMock.Verify(r => r.AddRangeAsync(It.IsAny<IEnumerable<Match>>()), Times.Once);
+        _matchRepoMock.Verify(r => r.AddAsync(It.IsAny<Match>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task StartAsync_RunsInsideTheTransactionRunner()
+    {
+        Given32TeamTournament();
+        var runner = new Mock<ITransactionRunner>();
+        runner
+            .Setup(r => r.RunAsync(It.IsAny<Func<Task<Tournament>>>()))
+            .Returns((Func<Task<Tournament>> work) => work());
+        var sut = new BracketDelegate(
+            _tournamentRepoMock.Object, _groupRepoMock.Object, _matchRepoMock.Object,
+            _teamRepoMock.Object, _seederMock.Object, runner.Object);
+
+        await sut.StartAsync("t-1");
+
+        runner.Verify(r => r.RunAsync(It.IsAny<Func<Task<Tournament>>>()), Times.Once);
+    }
+
+    [Fact]
     public async Task StartAsync_NotDoubleElimination_ThrowsBusinessRuleException()
     {
         Given32TeamTournament(type: TournamentType.RoundRobin);
 
         await Assert.ThrowsAsync<BusinessRuleException>(() => _delegate.StartAsync("t-1"));
-        _matchRepoMock.Verify(r => r.AddAsync(It.IsAny<Match>()), Times.Never);
+        _matchRepoMock.Verify(r => r.AddRangeAsync(It.IsAny<IEnumerable<Match>>()), Times.Never);
     }
 
     [Theory]
@@ -134,7 +173,7 @@ public class BracketDelegateTests
         var error = await Assert.ThrowsAsync<BusinessRuleException>(() => _delegate.StartAsync("t-1"));
         Assert.Contains("32", error.Message);
         _tournamentRepoMock.Verify(r => r.UpdateAsync(It.IsAny<Tournament>()), Times.Never);
-        _matchRepoMock.Verify(r => r.AddAsync(It.IsAny<Match>()), Times.Never);
+        _matchRepoMock.Verify(r => r.AddRangeAsync(It.IsAny<IEnumerable<Match>>()), Times.Never);
     }
 
     [Fact]

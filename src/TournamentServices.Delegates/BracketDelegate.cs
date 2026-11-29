@@ -15,20 +15,28 @@ namespace TournamentServices.Delegates;
 // (candado por torneo). Esto basta con UNA instancia de la API; con varias
 // instancias haria falta un candado en la base (SELECT ... FOR UPDATE).
 // Los indices unicos de bracket_key y result_order son la red de seguridad.
+//
+// Transaccion: /start y el reporte de marcador guardan en varios pasos (partidos,
+// marcador, torneo). Cada uno corre completo dentro de ITransactionRunner, asi que si
+// algo falla a la mitad no queda nada guardado (ni partidos sueltos con el torneo en
+// Created, ni un marcador sin su siguiente partido).
 public class BracketDelegate(
     ITournamentRepository tournamentRepository,
     IGroupRepository groupRepository,
     IMatchRepository matchRepository,
     ITeamRepository teamRepository,
-    ITeamSeeder seeder) : IBracketDelegate
+    ITeamSeeder seeder,
+    ITransactionRunner transactionRunner) : IBracketDelegate
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Locks = new();
 
     public Task<Tournament> StartAsync(string tournamentId)
-        => WithTournamentLockAsync(tournamentId, () => StartCoreAsync(tournamentId));
+        => WithTournamentLockAsync(tournamentId,
+            () => transactionRunner.RunAsync(() => StartCoreAsync(tournamentId)));
 
     public Task<Match> ReportScoreAsync(string tournamentId, string matchId, int homeTeamScore, int visitorTeamScore)
-        => WithTournamentLockAsync(tournamentId, () => ReportScoreCoreAsync(tournamentId, matchId, homeTeamScore, visitorTeamScore));
+        => WithTournamentLockAsync(tournamentId,
+            () => transactionRunner.RunAsync(() => ReportScoreCoreAsync(tournamentId, matchId, homeTeamScore, visitorTeamScore)));
 
     private async Task<Tournament> StartCoreAsync(string tournamentId)
     {
@@ -133,13 +141,18 @@ public class BracketDelegate(
             .Select(m => m.BracketKey!)
             .ToHashSet();
 
-        foreach (var pending in bracket.PendingMatches.Where(p => !knownKeys.Contains(p.Id)))
-        {
-            var match = new Match(Guid.NewGuid().ToString(), tournament.Id, pending.HomeTeamId, pending.VisitorTeamId)
+        var newMatches = bracket.PendingMatches
+            .Where(p => !knownKeys.Contains(p.Id))
+            .Select(pending => new Match(Guid.NewGuid().ToString(), tournament.Id, pending.HomeTeamId, pending.VisitorTeamId)
             {
                 BracketKey = pending.Id
-            };
-            await matchRepository.AddAsync(match);
+            })
+            .ToList();
+
+        // Todos los partidos nuevos en un solo INSERT/SaveChanges
+        if (newMatches.Count > 0)
+        {
+            await matchRepository.AddRangeAsync(newMatches);
         }
 
         if (bracket.IsCompleted)

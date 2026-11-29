@@ -81,9 +81,9 @@ public class TournamentRepositoryTests
     }
 
     [Fact]
-    public async Task GetAllAsync_DoesNotAssembleGroupsOrMatches()
+    public async Task GetPageAsync_DoesNotAssembleGroupsOrMatches()
     {
-        // Confirma la decisión de diseño que discutimos: GetAllAsync es
+        // Confirma la decisión de diseño que discutimos: la lista es
         // "liviano" a propósito, aunque el torneo SÍ tenga grupos en la DB.
         var options = CreateOptions();
 
@@ -100,14 +100,14 @@ public class TournamentRepositoryTests
         await using var readContext = new TournamentDbContext(options);
         var repository = NewRepository(readContext);
 
-        var result = await repository.GetAllAsync();
+        var result = await repository.GetPageAsync(0, 50);
 
         var loaded = Assert.Single(result);
         Assert.Empty(loaded.Groups);
     }
 
     [Fact]
-    public async Task GetAllAsync_ReturnsAllPersistedTournaments()
+    public async Task GetPageAsync_ReturnsAllPersistedTournamentsThatFitInThePage()
     {
         var options = CreateOptions();
 
@@ -121,9 +121,31 @@ public class TournamentRepositoryTests
         await using var readContext = new TournamentDbContext(options);
         var repository = NewRepository(readContext);
 
-        var result = await repository.GetAllAsync();
+        var result = await repository.GetPageAsync(0, 50);
 
         Assert.Equal(2, result.Count);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_OrdersByNameAndAppliesSkipTake()
+    {
+        var options = CreateOptions();
+
+        await using (var writeContext = new TournamentDbContext(options))
+        {
+            writeContext.Tournaments.Add(new TournamentBuilder().WithId("t-1").WithName("Copa D").Build());
+            writeContext.Tournaments.Add(new TournamentBuilder().WithId("t-2").WithName("Copa A").Build());
+            writeContext.Tournaments.Add(new TournamentBuilder().WithId("t-3").WithName("Copa C").Build());
+            writeContext.Tournaments.Add(new TournamentBuilder().WithId("t-4").WithName("Copa B").Build());
+            await writeContext.SaveChangesAsync();
+        }
+
+        await using var readContext = new TournamentDbContext(options);
+        var repository = NewRepository(readContext);
+
+        var result = await repository.GetPageAsync(1, 2);
+
+        Assert.Equal(new[] { "Copa B", "Copa C" }, result.Select(t => t.Name));
     }
 
     [Fact]

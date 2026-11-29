@@ -34,9 +34,16 @@ public abstract class TournamentApiTests : IDisposable
             {
                 // Se quita el registro de Program.cs y se registra otro.
                 // En EF Core 9+ tambien hay que quitar IDbContextOptionsConfiguration.
+                // Program.cs usa AddDbContextPool, que ademas registra el pool
+                // (IDbContextPool, IScopedDbContextLease) y el propio contexto; se quitan
+                // todos para que el pool nuevo tome las opciones de prueba.
                 var toRemove = services
-                    .Where(d => d.ServiceType == typeof(DbContextOptions<TournamentDbContext>)
-                             || d.ServiceType.Name.StartsWith("IDbContextOptionsConfiguration"))
+                    .Where(d => d.ServiceType == typeof(TournamentDbContext)
+                             || d.ServiceType == typeof(DbContextOptions<TournamentDbContext>)
+                             || d.ServiceType == typeof(DbContextOptions)
+                             || d.ServiceType.Name.StartsWith("IDbContextOptionsConfiguration")
+                             || d.ServiceType.Name.StartsWith("IDbContextPool")
+                             || d.ServiceType.Name.StartsWith("IScopedDbContextLease"))
                     .ToList();
 
                 foreach (var descriptor in toRemove)
@@ -44,7 +51,8 @@ public abstract class TournamentApiTests : IDisposable
                     services.Remove(descriptor);
                 }
 
-                services.AddDbContext<TournamentDbContext>(options => ConfigureDatabase(options, databaseName));
+                // Igual que en Program.cs (pool), para probar lo mismo que corre en Docker
+                services.AddDbContextPool<TournamentDbContext>(options => ConfigureDatabase(options, databaseName));
             });
         });
 

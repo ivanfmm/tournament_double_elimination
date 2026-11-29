@@ -31,6 +31,10 @@ GRANT UPDATE ON ALL TABLES IN SCHEMA public TO tournament_admin;
 GRANT INSERT ON ALL TABLES IN SCHEMA public TO tournament_admin;
 GRANT CREATE ON SCHEMA public TO tournament_admin;
 
+-- Estadísticas por consulta. Necesita superusuario, por eso va antes de cambiar a
+-- tournament_admin (y shared_preload_libraries=pg_stat_statements en docker-compose.yml).
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
 \connect tournament_db tournament_admin
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -58,6 +62,8 @@ CREATE TABLE TOURNAMENTS (
     deleted_at TIMESTAMPTZ DEFAULT NULL
 );
 CREATE UNIQUE INDEX tournament_unique_name_idx ON TOURNAMENTS (name) WHERE deleted_at IS NULL;
+-- ExistsByName compara lower(name); no es único a propósito.
+CREATE INDEX tournament_lower_name_live_idx ON TOURNAMENTS (lower(name)) WHERE deleted_at IS NULL;
 
 CREATE TABLE GROUPS (
     id TEXT PRIMARY KEY,
@@ -96,6 +102,8 @@ CREATE UNIQUE INDEX match_unique_bracket_key_idx ON MATCHES (tournament_id, brac
     WHERE bracket_key IS NOT NULL AND deleted_at IS NULL;
 CREATE UNIQUE INDEX match_unique_result_order_idx ON MATCHES (tournament_id, result_order)
     WHERE result_order IS NOT NULL AND deleted_at IS NULL;
+-- Partidos vivos de un torneo (los dos de arriba exigen bracket_key/result_order NOT NULL).
+CREATE INDEX match_tournament_live_idx ON MATCHES (tournament_id) WHERE deleted_at IS NULL;
 
 CREATE TABLE GROUP_TEAMS (
     group_id TEXT NOT NULL REFERENCES groups(id),

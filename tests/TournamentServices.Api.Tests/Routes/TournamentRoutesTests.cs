@@ -53,6 +53,32 @@ public class TournamentRoutesTests : TournamentApiTests
         Assert.Equal(2, list!.Count);
     }
 
+    [Fact]
+    public async Task GetAll_PaginaOrdenadaPorNombre()
+    {
+        await SeedAsync(
+            new TournamentBuilder().WithId("t-1").WithName("Copa C").Build(),
+            new TournamentBuilder().WithId("t-2").WithName("Copa A").Build(),
+            new TournamentBuilder().WithId("t-3").WithName("Copa B").Build());
+
+        var response = await Client.GetAsync("/tournaments?page=1&pageSize=2");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var list = await response.Content.ReadFromJsonAsync<List<TournamentDto>>(JsonOptions);
+        Assert.Equal(new[] { "Copa A", "Copa B" }, list!.Select(t => t.Name));
+    }
+
+    [Theory]
+    [InlineData("/tournaments?page=0")]
+    [InlineData("/tournaments?pageSize=0")]
+    [InlineData("/tournaments?pageSize=201")]
+    public async Task GetAll_Regresa400SiLaPaginaEstaFueraDeRango(string url)
+    {
+        var response = await Client.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     // ---------- GET por id ----------
 
     [Fact]

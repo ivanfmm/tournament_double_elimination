@@ -17,12 +17,16 @@ public class TeamRepository : ITeamRepository
         return await _context.Teams.FirstOrDefaultAsync(t => t.Id == id);
     }
 
-    public async Task<List<Team>> GetAllAsync()
+    // deleted_at IS NULL lo pone el query filter. Se ordena solo por name: es único entre
+    // filas vivas y así Postgres recorre el índice parcial team_unique_name_idx.
+    public async Task<List<Team>> GetPageAsync(int skip, int take)
     {
         return await _context.Teams
-        .AsNoTracking()
-        .Where(t => EF.Property<DateTime?>(t, "deleted_at") == null)
-        .ToListAsync();
+            .AsNoTracking()
+            .OrderBy(t => t.Name)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync();
     }
 
     public async Task<Team> AddAsync(Team team)

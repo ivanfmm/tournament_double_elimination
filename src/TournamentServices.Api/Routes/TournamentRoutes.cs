@@ -10,7 +10,9 @@ public static class TournamentRoutes
     {
         var tournaments = app.MapGroup("/tournaments").AddEndpointFilter<ValidateIdFilter>();
 
-        tournaments.MapGet("/", async (ITournamentDelegate d) => Results.Ok(await d.GetAllAsync()));
+        // GET /tournaments?page=1&pageSize=50. Sigue regresando un arreglo JSON.
+        tournaments.MapGet("/", async (int? page, int? pageSize, ITournamentDelegate d) =>
+            Results.Ok(await d.GetPageAsync(page ?? Paging.DefaultPage, pageSize ?? Paging.DefaultPageSize)));
 
         tournaments.MapGet("/{id}", async (string id, ITournamentDelegate d) =>
             Results.Ok(await d.GetByIdAsync(id)));

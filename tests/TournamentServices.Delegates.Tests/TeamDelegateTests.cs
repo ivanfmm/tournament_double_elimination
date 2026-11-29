@@ -40,28 +40,58 @@ public class TeamDelegateTests
     }
 
     [Fact]
-    public async Task GetAllAsync_RegresaListaVacia()
+    public async Task GetPageAsync_RegresaListaVacia()
     {
-        _repoMock.Setup(r => r.GetAllAsync()).ReturnsAsync(new List<Team>());
+        _repoMock.Setup(r => r.GetPageAsync(0, 50)).ReturnsAsync(new List<Team>());
 
-        var result = await _delegate.GetAllAsync();
+        var result = await _delegate.GetPageAsync(1, 50);
 
         Assert.Empty(result);
     }
 
     [Fact]
-    public async Task GetAllAsync_RegresaMultiplesEquipos()
+    public async Task GetPageAsync_RegresaMultiplesEquipos()
     {
         var teams = new List<Team>
         {
             new TeamBuilder().WithId("team-1").WithName("Equipo A").Build(),
             new TeamBuilder().WithId("team-2").WithName("Equipo B").Build()
         };
-        _repoMock.Setup(r => r.GetAllAsync()).ReturnsAsync(teams);
+        _repoMock.Setup(r => r.GetPageAsync(0, 50)).ReturnsAsync(teams);
 
-        var result = await _delegate.GetAllAsync();
+        var result = await _delegate.GetPageAsync(1, 50);
 
         Assert.Equal(2, result.Count);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_CalculaSkipConPageYPageSize()
+    {
+        _repoMock.Setup(r => r.GetPageAsync(It.IsAny<int>(), It.IsAny<int>())).ReturnsAsync(new List<Team>());
+
+        await _delegate.GetPageAsync(3, 20);
+
+        _repoMock.Verify(r => r.GetPageAsync(40, 20), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(0, 50)]
+    [InlineData(-1, 50)]
+    [InlineData(1, 0)]
+    [InlineData(1, 201)]
+    public async Task GetPageAsync_FueraDeRango_LanzaDomainValidationException(int page, int pageSize)
+    {
+        await Assert.ThrowsAsync<DomainValidationException>(() => _delegate.GetPageAsync(page, pageSize));
+        _repoMock.Verify(r => r.GetPageAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_PaginaMasAllaDeIntMax_RegresaVaciaSinIrALaBase()
+    {
+        var result = await _delegate.GetPageAsync(int.MaxValue, 200);
+
+        Assert.Empty(result);
+        _repoMock.Verify(r => r.GetPageAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
     }
 
     [Fact]

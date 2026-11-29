@@ -16,6 +16,15 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(
         new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper)));
 
+// /metrics también en un puerto aparte (Metrics:Port, en Docker Metrics__Port=9091) para que
+// Prometheus no compita con el tráfico de la API. Sin valor no se levanta: así las pruebas
+// con WebApplicationFactory no chocan por el puerto.
+var metricsPort = builder.Configuration.GetValue<ushort?>("Metrics:Port");
+if (metricsPort is not null)
+{
+    builder.Services.AddMetricServer(o => o.Port = metricsPort.Value);
+}
+
 var app = builder.Build();
 
 app.UseExceptionHandler();
@@ -29,7 +38,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseHttpMetrics();   // mide cada petición HTTP (duración, códigos, etc.)
-app.MapMetrics();
+app.MapMetrics();       // se conserva en 8080: Kubernetes (api-servicemonitor.yml) lo lee aquí
 
 app.MapGet("/health", () => "Services running");
 app.MapTeamRoutes();

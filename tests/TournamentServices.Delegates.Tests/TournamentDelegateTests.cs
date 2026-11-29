@@ -45,18 +45,38 @@ public class TournamentDelegateTests
     }
 
     [Fact]
-    public async Task GetAllAsync_ReturnsWhatRepositoryReturns()
+    public async Task GetPageAsync_ReturnsWhatRepositoryReturns()
     {
         var tournaments = new List<Tournament>
         {
             new TournamentBuilder().WithId("t-1").Build(),
             new TournamentBuilder().WithId("t-2").Build()
         };
-        _repositoryMock.Setup(r => r.GetAllAsync()).ReturnsAsync(tournaments);
+        _repositoryMock.Setup(r => r.GetPageAsync(0, 50)).ReturnsAsync(tournaments);
 
-        var result = await _sut.GetAllAsync();
+        var result = await _sut.GetPageAsync(1, 50);
 
         Assert.Equal(2, result.Count);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_ComputesSkipFromPageAndPageSize()
+    {
+        _repositoryMock.Setup(r => r.GetPageAsync(It.IsAny<int>(), It.IsAny<int>())).ReturnsAsync(new List<Tournament>());
+
+        await _sut.GetPageAsync(2, 200);
+
+        _repositoryMock.Verify(r => r.GetPageAsync(200, 200), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(0, 50)]
+    [InlineData(1, 0)]
+    [InlineData(1, 201)]
+    public async Task GetPageAsync_OutOfRange_ThrowsDomainValidationException(int page, int pageSize)
+    {
+        await Assert.ThrowsAsync<DomainValidationException>(() => _sut.GetPageAsync(page, pageSize));
+        _repositoryMock.Verify(r => r.GetPageAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
     }
 
     [Fact]

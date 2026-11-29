@@ -1,0 +1,23 @@
+# Prometheus para el entorno local con Docker (docker-compose.monitoring.yml).
+# En Kubernetes se usa kubernetes/monitoring/ en su lugar.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # API: prometheus-net expone /metrics (peticiones, latencias, CPU, memoria, GC)
+  # en un puerto aparte (Metrics__Port=9091 en docker-compose.yml). No cambies el nombre
+  # del job: el dashboard de Grafana filtra por job="tournaments-api".
+  - job_name: tournaments-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["tournament_api:9091"]
+
+  # Postgres a través de postgres-exporter (conexiones, transacciones, tamaño)
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

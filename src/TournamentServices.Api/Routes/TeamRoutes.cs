@@ -11,7 +11,9 @@ public static class TeamRoutes
     {
         var teams = app.MapGroup("/teams").AddEndpointFilter<ValidateIdFilter>();
 
-        teams.MapGet("/", async (ITeamDelegate d) => Results.Ok(await d.GetAllAsync()));
+        // GET /teams?page=1&pageSize=50. Sigue regresando un arreglo JSON.
+        teams.MapGet("/", async (int? page, int? pageSize, ITeamDelegate d) =>
+            Results.Ok(await d.GetPageAsync(page ?? Paging.DefaultPage, pageSize ?? Paging.DefaultPageSize)));
 
         teams.MapGet("/{id}", async (string id, ITeamDelegate d) =>
             Results.Ok(await d.GetByIdAsync(id)

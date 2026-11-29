@@ -10,13 +10,15 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddTournamentServices(
         this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddDbContext<TournamentDbContext>(o =>
+        // Pool de DbContext: reutiliza instancias en vez de crear una por petición.
+        services.AddDbContextPool<TournamentDbContext>(o =>
             o.UseNpgsql(configuration.GetConnectionString("DefaultConnection")));
 
         services.AddScoped<ITeamRepository, TeamRepository>();
         services.AddScoped<ITournamentRepository, TournamentRepository>();
         services.AddScoped<IGroupRepository, GroupRepository>();
         services.AddScoped<IMatchRepository, MatchRepository>();
+        services.AddScoped<ITransactionRunner, TransactionRunner>();
 
         services.AddScoped<ITeamDelegate, TeamDelegate>();
         services.AddScoped<ITournamentDelegate, TournamentDelegate>();

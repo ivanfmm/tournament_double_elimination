@@ -15,6 +15,8 @@ services:
     image: postgres:17.6-alpine3.22
     container_name: tournament_db
     restart: unless-stopped
+    # pg_stat_statements: estadísticas por consulta (ver database/diagnostico/top_consultas.sql)
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=top"]
     environment:
       POSTGRES_PASSWORD: password
       POSTGRES_DB: tournament
@@ -42,9 +44,11 @@ services:
         condition: service_healthy
     environment:
       # ASP.NET lee esto y sobreescribe appsettings.json
-      ConnectionStrings__DefaultConnection: "Host=tournament_db;Port=5432;Database=tournament_db;Username=tournament_svc;Password=password"
+      ConnectionStrings__DefaultConnection: "Host=tournament_db;Port=5432;Database=tournament_db;Username=tournament_svc;Password=password;Maximum Pool Size=20;Timeout=5;Max Auto Prepare=20;No Reset On Close=true"
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
+      # /metrics también en un puerto aparte para Prometheus (monitoring/prometheus.yml)
+      Metrics__Port: "9091"
     ports:
       - "8081:8080"
     networks:

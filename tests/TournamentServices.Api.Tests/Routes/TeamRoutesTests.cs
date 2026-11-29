@@ -32,6 +32,46 @@ public class TeamRoutesTests : TournamentApiTests
     }
 
     [Fact]
+    public async Task GetAll_PaginaOrdenadaPorNombre()
+    {
+        await SeedAsync(
+            new TeamBuilder().WithId("team-1").WithName("Pumas").Build(),
+            new TeamBuilder().WithId("team-2").WithName("Chivas").Build(),
+            new TeamBuilder().WithId("team-3").WithName("America").Build());
+
+        var response = await Client.GetAsync("/teams?page=2&pageSize=1");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var teams = await response.Content.ReadFromJsonAsync<List<TeamDto>>();
+        Assert.Equal("Chivas", Assert.Single(teams!).Name);
+    }
+
+    [Fact]
+    public async Task GetAll_PageSizePorDefectoEs50()
+    {
+        await SeedAsync(Enumerable.Range(1, 51)
+            .Select(i => (object)new TeamBuilder().WithId($"team-{i}").WithName($"Equipo {i:00}").Build())
+            .ToArray());
+
+        var teams = await Client.GetFromJsonAsync<List<TeamDto>>("/teams");
+
+        Assert.Equal(50, teams!.Count);
+    }
+
+    [Theory]
+    [InlineData("/teams?page=0")]
+    [InlineData("/teams?page=-1")]
+    [InlineData("/teams?pageSize=0")]
+    [InlineData("/teams?pageSize=201")]
+    [InlineData("/teams?page=abc")]
+    public async Task GetAll_Regresa400SiLaPaginaEstaFueraDeRango(string url)
+    {
+        var response = await Client.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task GetById_RegresaEquipo()
     {
         await SeedAsync(new TeamBuilder().WithId("team-1").WithName("Pumas").Build());

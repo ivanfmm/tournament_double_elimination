@@ -36,10 +36,15 @@ public class TournamentRepository : ITournamentRepository
         return tournament;
     }
 
-    public async Task<IReadOnlyList<Tournament>> GetAllAsync()
+    // deleted_at IS NULL lo pone el query filter. Se ordena solo por name: es único entre
+    // filas vivas y así Postgres recorre el índice parcial tournament_unique_name_idx.
+    public async Task<IReadOnlyList<Tournament>> GetPageAsync(int skip, int take)
     {
         return await _context.Tournaments
             .AsNoTracking()
+            .OrderBy(t => t.Name)
+            .Skip(skip)
+            .Take(take)
             .ToListAsync();
     }
 

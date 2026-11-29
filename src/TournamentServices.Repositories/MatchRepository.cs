@@ -32,6 +32,12 @@ public class MatchRepository : IMatchRepository
         return match;
     }
 
+    public async Task AddRangeAsync(IEnumerable<Match> matches)
+    {
+        _context.Matches.AddRange(matches);
+        await _context.SaveChangesAsync();
+    }
+
     public async Task UpdateAsync(Match match)
     {
         _context.Matches.Update(match);

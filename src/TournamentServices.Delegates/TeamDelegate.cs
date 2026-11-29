@@ -9,8 +9,12 @@ public class TeamDelegate(ITeamRepository teamRepository) : ITeamDelegate
     public Task<Team?> GetByIdAsync(string id)
         => teamRepository.GetByIdAsync(id);
 
-    public Task<List<Team>> GetAllAsync()
-        => teamRepository.GetAllAsync();
+    public async Task<List<Team>> GetPageAsync(int page, int pageSize)
+    {
+        Paging.Validate(page, pageSize);
+        var skip = Paging.Skip(page, pageSize);
+        return skip is null ? new List<Team>() : await teamRepository.GetPageAsync(skip.Value, pageSize);
+    }
 
     public async Task<Team> CreateAsync(Team team)
     {

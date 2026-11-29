@@ -1,0 +1,131 @@
+{
+  "uid": "tournament-api",
+  "title": "Tournament API",
+  "tags": ["tournaments"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Peticiones por segundo",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps", "decimals": 1 }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "graphMode": "area", "colorMode": "none" },
+      "targets": [ { "refId": "A", "expr": "sum(rate(http_requests_received_total{endpoint!=\"/metrics\"}[1m]))" } ]
+    },
+    {
+      "id": 2, "type": "stat", "title": "Latencia p95",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "graphMode": "area", "colorMode": "none" },
+      "targets": [ { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[1m])))" } ]
+    },
+    {
+      "id": 3, "type": "stat", "title": "Errores 5xx",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit", "decimals": 2,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 0.01 } ] }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "graphMode": "area", "colorMode": "value" },
+      "targets": [ { "refId": "A", "expr": "(sum(rate(http_requests_received_total{code=~\"5..\"}[1m])) or vector(0)) / clamp_min(sum(rate(http_requests_received_total{endpoint!=\"/metrics\"}[1m])), 1e-9)" } ]
+    },
+    {
+      "id": 4, "type": "stat", "title": "Peticiones en curso",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "graphMode": "area", "colorMode": "none" },
+      "targets": [ { "refId": "A", "expr": "sum(http_requests_in_progress)" } ]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Peticiones por segundo por endpoint",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi" } },
+      "targets": [ { "refId": "A", "expr": "sum by (method, endpoint) (rate(http_requests_received_total{endpoint!=\"/metrics\"}[1m]))", "legendFormat": "{{method}} {{endpoint}}" } ]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Latencia (p50 / p95 / p99)",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "expr": "histogram_quantile(0.50, sum by (le) (rate(http_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[1m])))", "legendFormat": "p50" },
+        { "refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[1m])))", "legendFormat": "p95" },
+        { "refId": "C", "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[1m])))", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Latencia p95 por endpoint",
+      "gridPos": { "x": 0, "y": 13, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi" } },
+      "targets": [ { "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, method, endpoint) (rate(http_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[1m])))", "legendFormat": "{{method}} {{endpoint}}" } ]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Respuestas por código HTTP",
+      "gridPos": { "x": 12, "y": 13, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [ { "refId": "A", "expr": "sum by (code) (rate(http_requests_received_total{endpoint!=\"/metrics\"}[1m]))", "legendFormat": "{{code}}" } ]
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "CPU de la API (núcleos)",
+      "gridPos": { "x": 0, "y": 22, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 2 }, "overrides": [] },
+      "targets": [ { "refId": "A", "expr": "rate(process_cpu_seconds_total{job=\"tournaments-api\"}[1m])", "legendFormat": "CPU" } ]
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "Memoria de la API",
+      "gridPos": { "x": 8, "y": 22, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "process_working_set_bytes{job=\"tournaments-api\"}", "legendFormat": "working set" },
+        { "refId": "B", "expr": "dotnet_total_memory_bytes{job=\"tournaments-api\"}", "legendFormat": "heap .NET" }
+      ]
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Postgres: conexiones por estado",
+      "gridPos": { "x": 16, "y": 22, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 }, "overrides": [] },
+      "targets": [ { "refId": "A", "expr": "sum by (state) (pg_stat_activity_count{datname=\"tournament_db\"})", "legendFormat": "{{state}}" } ]
+    },
+    {
+      "id": 12, "type": "timeseries", "title": "Postgres: transacciones por segundo",
+      "gridPos": { "x": 0, "y": 30, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "rate(pg_stat_database_xact_commit{datname=\"tournament_db\"}[1m])", "legendFormat": "commit" },
+        { "refId": "B", "expr": "rate(pg_stat_database_xact_rollback{datname=\"tournament_db\"}[1m])", "legendFormat": "rollback" }
+      ]
+    },
+    {
+      "id": 13, "type": "timeseries", "title": "Postgres: filas escritas por segundo",
+      "gridPos": { "x": 12, "y": 30, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "rate(pg_stat_database_tup_inserted{datname=\"tournament_db\"}[1m])", "legendFormat": "insert" },
+        { "refId": "B", "expr": "rate(pg_stat_database_tup_updated{datname=\"tournament_db\"}[1m])", "legendFormat": "update" }
+      ]
+    }
+  ]
+}

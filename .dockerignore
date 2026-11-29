@@ -1,0 +1,58 @@
+# ------------------------------------------------------------------
+# Contexto de build de las imágenes (Containerfile, Containerfile.api).
+# Para compilar la API solo hace falta src/; lo demás se queda fuera para
+# que el build sea rápido y no se cuelen binarios de Windows ni secretos.
+# Docker y Podman leen este archivo.
+# ------------------------------------------------------------------
+
+# Git y editores
+.git/
+.gitignore
+.vs/
+.idea/
+.vscode/
+.devcontainer/
+*.user
+*.suo
+*.swp
+.DS_Store
+Thumbs.db
+
+# Compilaciones locales: el bin/obj de Windows rompe el restore dentro del contenedor
+**/[Bb]in/
+**/[Oo]bj/
+**/[Pp]ublish/
+publish-local/
+artifacts/
+*.nupkg
+
+# Pruebas y cobertura (la imagen solo publica la API)
+tests/
+**/[Tt]est[Rr]esult*/
+*.trx
+coverage/
+*.coverage
+.runsettings
+
+# Secretos y configuración local
+.env
+.env.*
+*.env
+secrets.json
+appsettings.Development.json
+appsettings.*.local.json
+appsettings.Secrets.json
+
+# Infraestructura que no va dentro de la imagen
+database/
+kubernetes/
+monitoring/
+loadtest/
+docs/
+docker-compose*.yml
+Containerfile*
+kind*.yml
+get_helm.sh
+setup-solution.sh
+teams.txt
+*.md
