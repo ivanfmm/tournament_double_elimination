@@ -13,6 +13,7 @@ public class GroupDelegateTests
     private readonly Mock<ITournamentRepository> _tournamentRepoMock;
     private readonly Mock<ITeamRepository> _teamRepoMock;
     private readonly IGroupDelegate _delegate;
+    private readonly HashSet<string> _knownTeams = new();
 
     public GroupDelegateTests()
     {
@@ -22,6 +23,10 @@ public class GroupDelegateTests
 
         // Moq regresa null para Task<IReadOnlyList<T>>; un repo real sin datos regresa lista vacia
         _groupRepoMock.Setup(r => r.GetByTournamentAsync(It.IsAny<string>())).ReturnsAsync(new List<Group>());
+
+        // Regresa solo los ids registrados con SetupTeam, como haría la consulta real
+        _teamRepoMock.Setup(r => r.GetExistingIdsAsync(It.IsAny<IReadOnlyCollection<string>>()))
+            .ReturnsAsync((IReadOnlyCollection<string> ids) => ids.Where(_knownTeams.Contains).ToList());
 
         _delegate = new GroupDelegate(
             _groupRepoMock.Object,
@@ -56,8 +61,7 @@ public class GroupDelegateTests
 
     private void SetupTeam(string teamId)
     {
-        _teamRepoMock.Setup(r => r.GetByIdAsync(teamId))
-            .ReturnsAsync(new TeamBuilder().WithId(teamId).WithName($"Equipo {teamId}").Build());
+        _knownTeams.Add(teamId);
     }
 
     // ---------- GetByTournamentAsync ----------
@@ -159,7 +163,8 @@ public class GroupDelegateTests
     public async Task CreateAsync_LanzaBusinessRuleSiElNombreSeRepite()
     {
         SetupTournament(new TournamentBuilder().WithId("t-1").Build());
-        _groupRepoMock.Setup(r => r.ExistsByNameInTournamentAsync("t-1", "grupo a")).ReturnsAsync(true);
+        // Se compara en memoria contra los grupos ya cargados, sin importar mayúsculas
+        SetupTournamentGroups("t-1", new GroupBuilder().WithId("g-1").WithTournamentId("t-1").WithName("Grupo A").Build());
 
         await Assert.ThrowsAsync<BusinessRuleException>(() => _delegate.CreateAsync("t-1", "grupo a"));
         _groupRepoMock.Verify(r => r.AddAsync(It.IsAny<Group>()), Times.Never);
@@ -258,14 +263,15 @@ public class GroupDelegateTests
     {
         var group = new GroupBuilder().WithId("g-1").WithTournamentId("t-1").Build();
         SetupTournament(new TournamentBuilder().WithId("t-1").WithGroup(group).Build());
-        SetupGroup(group);
+        SetupTournamentGroups("t-1", group);
         SetupTeam("team-1");
         SetupTeam("team-2");
 
         await _delegate.AssignTeamsAsync("t-1", "g-1", new[] { "team-1", "team-2" });
 
         Assert.Equal(new[] { "team-1", "team-2" }, group.TeamIds);
-        _groupRepoMock.Verify(r => r.UpdateAsync(group), Times.Once);
+        _groupRepoMock.Verify(r => r.AddTeamsAsync("g-1", It.Is<IReadOnlyCollection<string>>(ids => ids.SequenceEqual(new[] { "team-1", "team-2" }))), Times.Once);
+        _groupRepoMock.Verify(r => r.UpdateAsync(It.IsAny<Group>()), Times.Never);
     }
 
     [Fact]
@@ -292,12 +298,29 @@ public class GroupDelegateTests
     {
         var group = new GroupBuilder().WithId("g-1").WithTournamentId("t-1").Build();
         SetupTournament(new TournamentBuilder().WithId("t-1").WithGroup(group).Build());
-        SetupGroup(group);
-        _teamRepoMock.Setup(r => r.GetByIdAsync("fantasma")).ReturnsAsync((Team?)null);
+        SetupTournamentGroups("t-1", group);
 
         await Assert.ThrowsAsync<BusinessRuleException>(
             () => _delegate.AssignTeamsAsync("t-1", "g-1", new[] { "fantasma" }));
-        _groupRepoMock.Verify(r => r.UpdateAsync(It.IsAny<Group>()), Times.Never);
+        _groupRepoMock.Verify(r => r.AddTeamsAsync(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<string>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AssignTeamsAsync_ElErrorNombraAlPrimerEquipoQueNoExiste()
+    {
+        var group = new GroupBuilder().WithId("g-1").WithTournamentId("t-1").Build();
+        SetupTournament(new TournamentBuilder().WithId("t-1").WithGroup(group).Build());
+        SetupTournamentGroups("t-1", group);
+        SetupTeam("team-1");
+        SetupTeam("team-3");
+
+        var ex = await Assert.ThrowsAsync<BusinessRuleException>(
+            () => _delegate.AssignTeamsAsync("t-1", "g-1", new[] { "team-1", "fantasma", "team-3", "otro" }));
+
+        Assert.Equal("El equipo 'fantasma' no existe.", ex.Message);
+        // Una sola consulta para todos los equipos
+        _teamRepoMock.Verify(r => r.GetExistingIdsAsync(It.IsAny<IReadOnlyCollection<string>>()), Times.Once);
+        _teamRepoMock.Verify(r => r.GetByIdAsync(It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -305,7 +328,7 @@ public class GroupDelegateTests
     {
         var group = new GroupBuilder().WithId("g-1").WithTournamentId("t-1").Build();
         SetupTournament(new TournamentBuilder().WithId("t-1").WithGroup(group).Build());
-        SetupGroup(group);
+        SetupTournamentGroups("t-1", group);
         SetupTeam("team-1");
 
         await Assert.ThrowsAsync<BusinessRuleException>(
@@ -318,7 +341,6 @@ public class GroupDelegateTests
         var target = new GroupBuilder().WithId("g-1").WithTournamentId("t-1").WithName("A").Build();
         var other = new GroupBuilder().WithId("g-2").WithTournamentId("t-1").WithName("B").WithTeam("team-1").Build();
         SetupTournament(new TournamentBuilder().WithId("t-1").WithGroup(target).WithGroup(other).Build());
-        SetupGroup(target);
         SetupTournamentGroups("t-1", target, other);
         SetupTeam("team-1");
 
@@ -332,7 +354,7 @@ public class GroupDelegateTests
         var format = new TournamentFormat(maxTeamsPerGroup: 2, numberOfGroups: 2, type: TournamentType.RoundRobin);
         var group = new GroupBuilder().WithId("g-1").WithTournamentId("t-1").WithTeam("team-1").Build();
         SetupTournament(new TournamentBuilder().WithId("t-1").WithFormat(format).WithGroup(group).Build());
-        SetupGroup(group);
+        SetupTournamentGroups("t-1", group);
         SetupTeam("team-2");
         SetupTeam("team-3");
 
@@ -346,7 +368,7 @@ public class GroupDelegateTests
     {
         var group = new GroupBuilder().WithId("g-1").WithTournamentId("t-1").Build();
         SetupTournament(new TournamentBuilder().WithId("t-1").WithGroup(group).Build());
-        SetupGroup(group);
+        SetupTournamentGroups("t-1", group);
 
         await Assert.ThrowsAsync<DomainValidationException>(
             () => _delegate.AssignTeamsAsync("t-1", "g-1", Array.Empty<string>()));
@@ -357,11 +379,11 @@ public class GroupDelegateTests
     {
         var group = new GroupBuilder().WithId("g-1").WithTournamentId("t-1").Build();
         SetupTournament(AStartedTournament("t-1"));
-        SetupGroup(group);
+        SetupTournamentGroups("t-1", group);
         SetupTeam("team-3");
 
         await Assert.ThrowsAsync<BusinessRuleException>(
             () => _delegate.AssignTeamsAsync("t-1", "g-1", new[] { "team-3" }));
-        _groupRepoMock.Verify(r => r.UpdateAsync(It.IsAny<Group>()), Times.Never);
+        _groupRepoMock.Verify(r => r.AddTeamsAsync(It.IsAny<string>(), It.IsAny<IReadOnlyCollection<string>>()), Times.Never);
     }
 }

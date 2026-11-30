@@ -3,9 +3,11 @@ import { loadTeams } from './teams.js';
 import { state, setTournament, teamName, teamBadge, isKnownTeam, h, toast, withBusy, reportError, go } from './ui.js';
 
 const tournamentType = 'DOUBLE_ELIMINATION';
+// Igual que TournamentFormat.DoubleEliminationTeamCount en el backend: siempre 32 equipos.
+export const TEAM_COUNT = 32;
 const statusText = { CREATED: 'Inscripción abierta', IN_PROGRESS: 'En juego', FINISHED: 'Terminado' };
 
-export function formatFor(participants) {
+export function formatFor(participants = TEAM_COUNT) {
   const numberOfGroups = participants >= 16 ? 4 : 2;
   const maxTeamsPerGroup = Math.max(1, Math.ceil(participants / numberOfGroups));
   return { maxTeamsPerGroup, numberOfGroups, type: tournamentType };
@@ -138,26 +140,17 @@ export async function renderTournament(root) {
 
 function createPanel(allTournaments, rerender) {
   const nameInput = h('input', { id: 't-name', required: true, maxlength: '80', autocomplete: 'off', value: 'Copa de doble eliminación' });
-  const countInput = h('input', { id: 't-count', type: 'number', min: '2', max: '128', step: '1', required: true, value: '32' });
-  const hint = h('p', { class: 'hint' });
-  const updateHint = () => {
-    const n = Number(countInput.value);
-    if (!Number.isInteger(n) || n < 2) { hint.textContent = 'Se necesitan al menos 2 equipos.'; return; }
-    const f = formatFor(n);
-    hint.textContent = `Se armarán ${f.numberOfGroups} grupos de hasta ${f.maxTeamsPerGroup} equipos.`;
-  };
-  countInput.addEventListener('input', updateHint);
-  updateHint();
+  const format = formatFor();
+  const hint = h('p', { class: 'hint' },
+    `Siempre son ${TEAM_COUNT} equipos: se arman ${format.numberOfGroups} grupos de ${format.maxTeamsPerGroup}.`);
 
   const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Crear torneo');
   const form = h('form', { class: 'panel form-grid', onsubmit: async (event) => {
     event.preventDefault();
-    const participants = Number(countInput.value);
-    if (!Number.isInteger(participants) || participants < 2) { toast('Se necesitan al menos 2 equipos.', 'error'); return; }
     await withBusy(submit, async () => {
       const name = uniqueName(nameInput.value, allTournaments.map((t) => t.name));
       try {
-        const created = await api.createTournament(name, formatFor(participants));
+        const created = await api.createTournament(name, format);
         setTournament(created.id);
         toast(name === nameInput.value.trim() ? 'Torneo creado.' : `Ya había uno con ese nombre; se creó como "${name}".`, 'success');
         await rerender();
@@ -166,7 +159,6 @@ function createPanel(allTournaments, rerender) {
   } },
     h('h3', {}, 'Nuevo torneo'),
     h('label', { for: 't-name' }, 'Nombre'), nameInput,
-    h('label', { for: 't-count' }, 'Equipos participantes'), countInput,
     hint,
     submit,
   );
@@ -303,7 +295,8 @@ function inscribePanel(tournament, inscribed, capacity, rerender) {
 
 function startPanel(tournament, inscribed, rerender) {
   const deleted = inscribed.filter((teamId) => !isKnownTeam(teamId));
-  const canStart = inscribed.length >= 2;
+  const canStart = inscribed.length === TEAM_COUNT;
+  const missing = TEAM_COUNT - inscribed.length;
   const button = h('button', { class: 'btn btn-go', type: 'button', disabled: !canStart, onclick: async () => {
     if (!confirm(`Se sortearán ${inscribed.length} equipos y el torneo empezará. Después ya no se puede cambiar la inscripción. ¿Iniciar?`)) return;
     await withBusy(button, async () => {
@@ -325,7 +318,9 @@ function startPanel(tournament, inscribed, rerender) {
 
   return h('div', { class: 'block' },
     h('h4', {}, 'Iniciar'),
-    canStart ? null : h('p', { class: 'hint' }, 'Inscribe al menos 2 equipos para poder iniciar.'),
+    canStart ? null : h('p', { class: 'hint' }, missing > 0
+      ? `Se necesitan exactamente ${TEAM_COUNT} equipos para iniciar: faltan ${missing}.`
+      : `Hay ${inscribed.length} equipos inscritos y el torneo es de ${TEAM_COUNT}.`),
     deleted.length ? h('p', { class: 'warning' },
       `${deleted.length} equipos inscritos ya fueron borrados y entrarían al bracket sin nombre. Para quitarlos hay que borrar su grupo.`) : null,
     button,

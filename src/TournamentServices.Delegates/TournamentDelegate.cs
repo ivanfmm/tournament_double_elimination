@@ -5,14 +5,18 @@ using TournamentServices.Repositories;
 
 namespace TournamentServices.Delegates;
 
-public class TournamentDelegate(ITournamentRepository tournamentRepository, IGroupRepository groupRepository, IMatchRepository matchRepository) : ITournamentDelegate
+public class TournamentDelegate(ITournamentRepository tournamentRepository, IGroupRepository groupRepository, IMatchRepository matchRepository, ITransactionRunner transactionRunner) : ITournamentDelegate
 {
     public async Task<Tournament> GetByIdAsync(string id)
         => await tournamentRepository.GetByIdWithDetailsAsync(id)
            ?? throw new NotFoundException($"Torneo '{id}' no encontrado.");
 
-    public Task<IReadOnlyList<Tournament>> GetAllAsync()
-        => tournamentRepository.GetAllAsync();
+    public async Task<IReadOnlyList<Tournament>> GetPageAsync(int page, int pageSize)
+    {
+        Paging.Validate(page, pageSize);
+        var skip = Paging.Skip(page, pageSize);
+        return skip is null ? Array.Empty<Tournament>() : await tournamentRepository.GetPageAsync(skip.Value, pageSize);
+    }
 
     public async Task<Tournament> CreateAsync(Tournament tournament)
     {
@@ -31,13 +35,18 @@ public class TournamentDelegate(ITournamentRepository tournamentRepository, IGro
         return await tournamentRepository.AddAsync(tournament);
     }
 
+    // PUT y PATCH solo leen el torneo; los grupos se cargan solo si cambia el formato
+    // (los partidos ya no se leen: no hacen falta para validar).
     public async Task<Tournament> UpdateAsync(Tournament tournament)
     {
-        var existing = await GetByIdAsync(tournament.Id);
+        var existing = await GetWithoutDetailsAsync(tournament.Id);
 
         EnsureNameAndFormat(tournament);
-        if (existing.Format != tournament.Format) EnsureNotStarted(existing);
-        EnsureFormatFitsExistingGroups(existing, tournament.Format);
+        if (existing.Format != tournament.Format)
+        {
+            EnsureNotStarted(existing);
+            await EnsureFormatFitsExistingGroupsAsync(existing, tournament.Format);
+        }
 
         if (existing.Name != tournament.Name && await tournamentRepository.ExistsByNameAsync(tournament.Name))
         {
@@ -53,7 +62,7 @@ public class TournamentDelegate(ITournamentRepository tournamentRepository, IGro
 
     public async Task<Tournament> PatchAsync(string id, TournamentPatch patch)
     {
-        var existing = await GetByIdAsync(id);
+        var existing = await GetWithoutDetailsAsync(id);
 
         var newName = patch.Name is null ? existing.Name : new Tournament { Name = patch.Name }.Name;
 
@@ -62,7 +71,8 @@ public class TournamentDelegate(ITournamentRepository tournamentRepository, IGro
         {
             EnsureNotStarted(existing);
             newFormat = new TournamentFormat(patch.MaxTeamsPerGroup ?? existing.Format.MaxTeamsPerGroup, patch.NumberOfGroups ?? existing.Format.NumberOfGroups, patch.Type ?? existing.Format.Type);
-            EnsureFormatFitsExistingGroups(existing, newFormat);
+            EnsureDoubleEliminationCapacity(newFormat);
+            await EnsureFormatFitsExistingGroupsAsync(existing, newFormat);
         }
 
         existing.Name = newName;
@@ -72,28 +82,26 @@ public class TournamentDelegate(ITournamentRepository tournamentRepository, IGro
         return existing;
     }
 
+    // Borrado en bloque: 3 UPDATE (torneo, grupos, partidos) en una transacción.
+    // Si el torneo no existe se lanza 404 y no se toca nada más.
     public async Task DeleteAsync(string id)
     {
-        await GetByIdAsync(id);
-
-        var groups = await groupRepository.GetByTournamentAsync(id);
-        foreach (var group in groups)
+        await transactionRunner.RunAsync(async () =>
         {
-            await groupRepository.DeleteAsync(group.Id);
-        }
+            if (!await tournamentRepository.DeleteAsync(id))
+            {
+                throw new NotFoundException($"Torneo '{id}' no encontrado.");
+            }
 
-        var matches = await matchRepository.GetByTournamentAsync(id);
-        foreach (var match in matches)
-        {
-            await matchRepository.DeleteAsync(match.Id);
-        }
-
-        var deleted = await tournamentRepository.DeleteAsync(id);
-        if (!deleted)
-        {
-            throw new NotFoundException($"Torneo '{id}' no encontrado.");
-        }
+            await groupRepository.DeleteByTournamentAsync(id);
+            await matchRepository.DeleteByTournamentAsync(id);
+            return true;
+        });
     }
+
+    private async Task<Tournament> GetWithoutDetailsAsync(string id)
+        => await tournamentRepository.GetByIdAsync(id)
+           ?? throw new NotFoundException($"Torneo '{id}' no encontrado.");
 
     // El formato no puede cambiar una vez iniciado el torneo
     private static void EnsureNotStarted(Tournament tournament)
@@ -111,16 +119,38 @@ public class TournamentDelegate(ITournamentRepository tournamentRepository, IGro
 
         if (tournament.Format is null)
             throw new DomainValidationException("El formato del torneo es requerido.");
+
+        EnsureDoubleEliminationCapacity(tournament.Format);
     }
 
-    private static void EnsureFormatFitsExistingGroups(Tournament existing, TournamentFormat format)
+    // Doble eliminación es forzosamente de 32 equipos: los grupos deben sumar 32 lugares
+    private static void EnsureDoubleEliminationCapacity(TournamentFormat format)
     {
-        if (existing.Groups.Count > format.NumberOfGroups)
+        const int required = TournamentFormat.DoubleEliminationTeamCount;
+        if (format.Type == TournamentType.DoubleElimination && format.Capacity != required)
         {
-            throw new BusinessRuleException($"El torneo ya tiene {existing.Groups.Count} grupos; no se puede reducir a {format.NumberOfGroups}.");
+            throw new DomainValidationException(
+                $"Un torneo de doble eliminación es de {required} equipos: numberOfGroups × maxTeamsPerGroup " +
+                $"debe dar {required} (por ejemplo 4 grupos de 8) y da {format.Capacity}.");
+        }
+    }
+
+    // Carga los grupos, valida el formato contra ellos y los deja en la respuesta.
+    private async Task EnsureFormatFitsExistingGroupsAsync(Tournament existing, TournamentFormat format)
+    {
+        var groups = await groupRepository.GetByTournamentAsync(existing.Id);
+        EnsureFormatFitsExistingGroups(groups, format);
+        existing.Groups.AddRange(groups);
+    }
+
+    private static void EnsureFormatFitsExistingGroups(IReadOnlyList<Group> groups, TournamentFormat format)
+    {
+        if (groups.Count > format.NumberOfGroups)
+        {
+            throw new BusinessRuleException($"El torneo ya tiene {groups.Count} grupos; no se puede reducir a {format.NumberOfGroups}.");
         }
 
-        var biggest = existing.Groups.Count == 0 ? 0 : existing.Groups.Max(g => g.TeamIds.Count);
+        var biggest = groups.Count == 0 ? 0 : groups.Max(g => g.TeamIds.Count);
         if (biggest > format.MaxTeamsPerGroup)
         {
              throw new BusinessRuleException($"Hay un grupo con {biggest} equipos; no se puede reducir el máximo a {format.MaxTeamsPerGroup}.");

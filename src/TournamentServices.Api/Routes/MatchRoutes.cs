@@ -25,22 +25,20 @@ public static class MatchRoutes
             return Results.Created($"/tournaments/{tournamentId}/matches/{created.Id}", created);
         });
 
+        // El delegate valida que el partido sea del torneo (una sola lectura).
         matches.MapPatch("/{matchId}/score", async (
             string tournamentId, string matchId, Score score, IMatchDelegate d) =>
-        {
-            await FindAsync(d, tournamentId, matchId);
-            return Results.Ok(await d.UpdateScoreAsync(matchId, score.HomeTeamScore, score.VisitorTeamScore));
-        });
+            Results.Ok(await d.UpdateScoreAsync(tournamentId, matchId, score.HomeTeamScore, score.VisitorTeamScore)));
 
         matches.MapDelete("/{matchId}", async (string tournamentId, string matchId, IMatchDelegate d) =>
         {
-            await FindAsync(d, tournamentId, matchId);
-            await d.DeleteAsync(matchId);
+            await d.DeleteAsync(tournamentId, matchId);
             return Results.NoContent();
         });
 
         return app;
     }
+    // Solo para el GET.
     private static async Task<Match> FindAsync(IMatchDelegate d, string tournamentId, string matchId)
     {
         var match = await d.GetByIdAsync(matchId);

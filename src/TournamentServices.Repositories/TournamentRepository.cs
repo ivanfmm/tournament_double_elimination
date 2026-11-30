@@ -36,10 +36,15 @@ public class TournamentRepository : ITournamentRepository
         return tournament;
     }
 
-    public async Task<IReadOnlyList<Tournament>> GetAllAsync()
+    // deleted_at IS NULL lo pone el query filter. Se ordena solo por name: es único entre
+    // filas vivas y así Postgres recorre el índice parcial tournament_unique_name_idx.
+    public async Task<IReadOnlyList<Tournament>> GetPageAsync(int skip, int take)
     {
         return await _context.Tournaments
             .AsNoTracking()
+            .OrderBy(t => t.Name)
+            .Skip(skip)
+            .Take(take)
             .ToListAsync();
     }
 
@@ -67,6 +72,16 @@ public class TournamentRepository : ITournamentRepository
                 .SetProperty(t => EF.Property<DateTime?>(t, "deleted_at"), DateTime.UtcNow));
 
         return rowsAffected > 0;
+    }
+
+    // Bloquea la fila del torneo: otra transacción (de esta u otra réplica de la API)
+    // que pida el mismo torneo espera aquí hasta el COMMIT. InMemory no tiene candados.
+    public async Task LockAsync(string id)
+    {
+        if (!_context.Database.IsRelational()) return;
+
+        await _context.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM tournaments WHERE id = {id} FOR UPDATE");
     }
 
     public async Task<bool> ExistsByNameAsync(string name)

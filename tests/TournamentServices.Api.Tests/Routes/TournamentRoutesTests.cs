@@ -12,7 +12,10 @@ public class TournamentRoutesTests : TournamentApiTests
 {
     private static CreateTournamentDto NewTournament(string name = "Copa", TournamentType type = TournamentType.RoundRobin)
     {
-        return new CreateTournamentDto(name, new FormatInputDto(4, 2, type));
+        // Doble eliminación es siempre de 32 equipos: 4 grupos de 8
+        return type == TournamentType.DoubleElimination
+            ? new CreateTournamentDto(name, new FormatInputDto(8, 4, type))
+            : new CreateTournamentDto(name, new FormatInputDto(4, 2, type));
     }
 
     private Task<HttpResponseMessage> PostRawAsync(string url, string json)
@@ -48,6 +51,32 @@ public class TournamentRoutesTests : TournamentApiTests
 
         var list = await response.Content.ReadFromJsonAsync<List<TournamentDto>>(JsonOptions);
         Assert.Equal(2, list!.Count);
+    }
+
+    [Fact]
+    public async Task GetAll_PaginaOrdenadaPorNombre()
+    {
+        await SeedAsync(
+            new TournamentBuilder().WithId("t-1").WithName("Copa C").Build(),
+            new TournamentBuilder().WithId("t-2").WithName("Copa A").Build(),
+            new TournamentBuilder().WithId("t-3").WithName("Copa B").Build());
+
+        var response = await Client.GetAsync("/tournaments?page=1&pageSize=2");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var list = await response.Content.ReadFromJsonAsync<List<TournamentDto>>(JsonOptions);
+        Assert.Equal(new[] { "Copa A", "Copa B" }, list!.Select(t => t.Name));
+    }
+
+    [Theory]
+    [InlineData("/tournaments?page=0")]
+    [InlineData("/tournaments?pageSize=0")]
+    [InlineData("/tournaments?pageSize=201")]
+    public async Task GetAll_Regresa400SiLaPaginaEstaFueraDeRango(string url)
+    {
+        var response = await Client.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     // ---------- GET por id ----------
@@ -122,6 +151,15 @@ public class TournamentRoutesTests : TournamentApiTests
         Assert.Empty(dto.Groups);
         Assert.Empty(dto.Matches);
         Assert.Equal($"/tournaments/{dto.Id}", response.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task Post_Regresa400SiDobleEliminacionNoEsDe32Equipos()
+    {
+        var response = await Client.PostAsJsonAsync("/tournaments",
+            new CreateTournamentDto("Copa chica", new FormatInputDto(4, 2, TournamentType.DoubleElimination)), JsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
@@ -238,12 +276,6 @@ public class TournamentRoutesTests : TournamentApiTests
     }
 
     // ---------- DELETE ----------
-
-    [Fact]
-    public async Task Delete_Regresa404SiNoExiste()
-    {
-        var response = await Client.DeleteAsync("/tournaments/no-existe");
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
+    // El DELETE usa ExecuteUpdate, que InMemory no soporta: su prueba de 404
+    // está en Postgres/PostgresTournamentCrudTests.
 }

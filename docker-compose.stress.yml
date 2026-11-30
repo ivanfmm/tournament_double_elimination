@@ -1,0 +1,47 @@
+# Prueba de estrés: se monta ENCIMA de docker-compose.monitoring.yml y convierte
+# Locust en un master con 4 workers que corre loadtest/stress_shape.py.
+#
+#   docker update --cpus 0.1 tournament_api tournament_db     # límite de la prueba
+#   docker compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d
+#
+# Con Podman (Fedora WSL):
+#   podman update --cpus 0.1 tournament_api   # solo un contenedor por llamada
+#   podman update --cpus 0.1 tournament_db
+#   podman compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d
+#
+# La prueba arranca sola. Locust: http://localhost:8089 · resultados CSV en loadtest/resultados/
+# STRESS_CSV cambia el prefijo de los CSV para no pisar una corrida anterior, por ejemplo:
+#   mkdir -p loadtest/resultados/r2
+#   STRESS_CSV=r2/stress docker compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d --force-recreate locust locust-worker
+
+services:
+
+  locust:
+    restart: "no"
+    command: >
+      -f /mnt/locust/locustfile.py,/mnt/locust/stress_shape.py
+      --master --expect-workers 4 --autostart
+      --host ${API_HOST:-http://tournament_api:8080}
+      --csv /mnt/resultados/${STRESS_CSV:-stress} --csv-full-history
+    environment:
+      GROUPS_PER_TOURNAMENT: "4"
+      REQUEST_TIMEOUT: "30"
+    volumes:
+      - ./loadtest:/mnt/locust:ro,Z
+      - ./loadtest/resultados:/mnt/resultados:Z
+
+  locust-worker:
+    image: locustio/locust:2.47.0
+    restart: "no"
+    depends_on:
+      - locust
+    command: -f /mnt/locust/locustfile.py,/mnt/locust/stress_shape.py --worker --master-host locust
+    environment:
+      GROUPS_PER_TOURNAMENT: "4"
+      REQUEST_TIMEOUT: "30"
+    volumes:
+      - ./loadtest:/mnt/locust:ro,Z
+    deploy:
+      replicas: 4
+    networks:
+      - development

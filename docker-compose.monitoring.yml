@@ -1,0 +1,86 @@
+# Monitoreo y pruebas de carga para el entorno local con Docker.
+# Se levanta DESPUÉS de docker-compose.yml, porque usa su red "development"
+# para llegar a tournament_api y tournament_db por nombre.
+#
+#   docker compose -f docker-compose.yml up -d
+#   docker compose -f docker-compose.monitoring.yml up -d
+#
+# Con Podman (Fedora WSL):
+#   podman compose -f docker-compose.yml up -d
+#   podman compose -f docker-compose.monitoring.yml up -d
+#
+# Grafana     http://localhost:3000   (dashboard "Tournament API"; admin / admin)
+# Prometheus  http://localhost:9090
+# Locust      http://localhost:8089
+
+networks:
+  development:
+    name: development
+    external: true
+
+volumes:
+  prometheus_data:
+  grafana_data:
+
+services:
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: tournament_prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - development
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    container_name: tournament_postgres_exporter
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "postgresql://postgres:password@tournament_db:5432/tournament_db?sslmode=disable"
+    networks:
+      - development
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    container_name: tournament_grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      # Solo para desarrollo local: se puede ver sin iniciar sesión
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/tournament-api.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro,Z
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro,Z
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - development
+
+  locust:
+    image: locustio/locust:2.47.0
+    container_name: tournament_locust
+    restart: unless-stopped
+    # API_HOST: a dónde le pega Locust; con réplicas (docker-compose.scale.yml) es http://traefik:8080
+    command: -f /mnt/locust/locustfile.py --host ${API_HOST:-http://tournament_api:8080}
+    environment:
+      GROUPS_PER_TOURNAMENT: "4"
+    volumes:
+      - ./loadtest:/mnt/locust:ro,Z
+    ports:
+      - "8089:8089"
+    networks:
+      - development

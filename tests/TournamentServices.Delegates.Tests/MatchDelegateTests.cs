@@ -238,7 +238,7 @@ public class MatchDelegateTests
         var match = AMatch();
         _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(match);
 
-        var result = await _delegate.UpdateScoreAsync("m1", 3, 1);
+        var result = await _delegate.UpdateScoreAsync("tour-1", "m1", 3, 1);
 
         Assert.Equal(Winner.Home, result.Winner);
         Assert.True(result.IsCompleted);
@@ -252,7 +252,7 @@ public class MatchDelegateTests
         var match = AMatch();
         _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(match);
 
-        var result = await _delegate.UpdateScoreAsync("m1", 0, 2);
+        var result = await _delegate.UpdateScoreAsync("tour-1", "m1", 0, 2);
 
         Assert.Equal(Winner.Visitor, result.Winner);
         Assert.True(result.IsCompleted);
@@ -264,7 +264,7 @@ public class MatchDelegateTests
         var match = AMatch();
         _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(match);
 
-        var result = await _delegate.UpdateScoreAsync("m1", 1, 1);
+        var result = await _delegate.UpdateScoreAsync("tour-1", "m1", 1, 1);
 
         Assert.Null(result.Winner);
         Assert.True(result.IsCompleted);
@@ -277,7 +277,7 @@ public class MatchDelegateTests
         _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(match);
 
         await Assert.ThrowsAsync<DomainValidationException>(
-            () => _delegate.UpdateScoreAsync("m1", -1, 0));
+            () => _delegate.UpdateScoreAsync("tour-1", "m1", -1, 0));
 
         Assert.False(match.IsCompleted);
         _repoMock.Verify(r => r.UpdateAsync(It.IsAny<Match>()), Times.Never);
@@ -289,7 +289,7 @@ public class MatchDelegateTests
         _repoMock.Setup(r => r.GetByIdAsync("no-existe")).ReturnsAsync((Match?)null);
 
         await Assert.ThrowsAsync<NotFoundException>(
-            () => _delegate.UpdateScoreAsync("no-existe", 1, 0));
+            () => _delegate.UpdateScoreAsync("tour-1", "no-existe", 1, 0));
     }
 
     [Fact]
@@ -298,9 +298,20 @@ public class MatchDelegateTests
         var match = ABracketMatch();
         _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(match);
 
-        await Assert.ThrowsAsync<BusinessRuleException>(() => _delegate.UpdateScoreAsync("m1", 1, 0));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _delegate.UpdateScoreAsync("tour-1", "m1", 1, 0));
 
         Assert.False(match.IsCompleted);
+        _repoMock.Verify(r => r.UpdateAsync(It.IsAny<Match>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateScoreAsync_WhenMatchIsFromAnotherTournament_ThrowsNotFoundAndDoesNotSave()
+    {
+        _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(AMatch(tournamentId: "otro-torneo"));
+
+        var ex = await Assert.ThrowsAsync<NotFoundException>(() => _delegate.UpdateScoreAsync("tour-1", "m1", 1, 0));
+
+        Assert.Equal("Partido 'm1' no encontrado en el torneo 'tour-1'.", ex.Message);
         _repoMock.Verify(r => r.UpdateAsync(It.IsAny<Match>()), Times.Never);
     }
 
@@ -312,7 +323,7 @@ public class MatchDelegateTests
         _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(AMatch());
         _repoMock.Setup(r => r.DeleteAsync("m1")).ReturnsAsync(true);
 
-        await _delegate.DeleteAsync("m1");
+        await _delegate.DeleteAsync("tour-1", "m1");
 
         _repoMock.Verify(r => r.DeleteAsync("m1"), Times.Once);
     }
@@ -322,7 +333,17 @@ public class MatchDelegateTests
     {
         _repoMock.Setup(r => r.GetByIdAsync("no-existe")).ReturnsAsync((Match?)null);
 
-        await Assert.ThrowsAsync<NotFoundException>(() => _delegate.DeleteAsync("no-existe"));
+        await Assert.ThrowsAsync<NotFoundException>(() => _delegate.DeleteAsync("tour-1", "no-existe"));
+
+        _repoMock.Verify(r => r.DeleteAsync(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DeleteAsync_WhenMatchIsFromAnotherTournament_ThrowsNotFoundAndDoesNotDelete()
+    {
+        _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(AMatch(tournamentId: "otro-torneo"));
+
+        await Assert.ThrowsAsync<NotFoundException>(() => _delegate.DeleteAsync("tour-1", "m1"));
 
         _repoMock.Verify(r => r.DeleteAsync(It.IsAny<string>()), Times.Never);
     }
@@ -332,7 +353,7 @@ public class MatchDelegateTests
     {
         _repoMock.Setup(r => r.GetByIdAsync("m1")).ReturnsAsync(ABracketMatch());
 
-        await Assert.ThrowsAsync<BusinessRuleException>(() => _delegate.DeleteAsync("m1"));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => _delegate.DeleteAsync("tour-1", "m1"));
 
         _repoMock.Verify(r => r.DeleteAsync(It.IsAny<string>()), Times.Never);
     }

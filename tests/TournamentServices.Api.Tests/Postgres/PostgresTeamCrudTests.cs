@@ -102,6 +102,14 @@ public class PostgresTeamCrudTests : PostgresTestBase
         Assert.Equal("Chivas", (await GetAsync<TeamDto>($"/teams/{chivas.Id}")).Name);
     }
 
+    [PostgresFact]
+    public async Task Cambio_Regresa404SiElEquipoNoExiste()
+    {
+        var response = await Client.PutAsJsonAsync("/teams/no-existe", new UpdateTeamDto("Nuevo"), JsonOptions);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     // ---------------- BAJA ----------------
 
     [PostgresFact]

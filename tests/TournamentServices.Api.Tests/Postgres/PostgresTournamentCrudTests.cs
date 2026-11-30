@@ -49,7 +49,10 @@ public class PostgresTournamentCrudTests : PostgresTestBase
     [InlineData(TournamentType.DoubleElimination)]
     public async Task Alta_GuardaElFormatoDeCadaTipo(TournamentType type)
     {
-        var created = await PostAsync<TournamentDto>("/tournaments", NewTournament(type: type));
+        // Doble eliminación es siempre de 32 equipos (4 grupos de 8)
+        var created = type == TournamentType.DoubleElimination
+            ? await PostAsync<TournamentDto>("/tournaments", NewTournament(type: type, maxTeamsPerGroup: 8, numberOfGroups: 4))
+            : await PostAsync<TournamentDto>("/tournaments", NewTournament(type: type));
 
         // Se vuelve a leer de Postgres: el enum se guarda como texto
         // (conversion HasConversion<string> del DbContext).
@@ -154,6 +157,14 @@ public class PostgresTournamentCrudTests : PostgresTestBase
         Assert.False(await QueryAsync(db => db.Tournaments.AnyAsync(t => t.Id == tournament.Id)));
         Assert.False(await QueryAsync(db => db.Groups.AnyAsync(g => g.Id == group.Id)));
         Assert.Equal(HttpStatusCode.NotFound, await StatusOfGetAsync($"/tournaments/{tournament.Id}"));
+    }
+
+    [PostgresFact]
+    public async Task Baja_Regresa404SiElTorneoNoExiste()
+    {
+        var response = await Client.DeleteAsync("/tournaments/no-existe");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     // ---------------- LECTURA ----------------

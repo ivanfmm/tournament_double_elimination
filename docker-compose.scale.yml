@@ -1,0 +1,76 @@
+# Resultado 3: escalamiento horizontal. Varias réplicas de la API, cada una con
+# 0.1 núcleos (igual que en los resultados 1 y 2), detrás de Traefik.
+# Se levanta DESPUÉS de docker-compose.yml (usa su red "development" y su base).
+#
+#   docker stop tournament_api                                   # la API de una sola instancia
+#   docker compose -f docker-compose.scale.yml up -d --build     # 3 réplicas + Traefik
+#   API_REPLICAS=5 docker compose -f docker-compose.scale.yml up -d   # otro número de réplicas
+#
+# La API queda en http://localhost:8082 (Traefik reparte entre réplicas con round robin).
+# Locust apunta a Traefik con API_HOST (ver docker-compose.monitoring.yml):
+#   API_HOST=http://traefik:8080 STRESS_CSV=r3b/stress docker compose \
+#     -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d --force-recreate locust locust-worker
+#
+# Prometheus encuentra cada réplica por DNS (monitoring/prometheus.yml).
+# Con Podman (Fedora WSL), Traefik lee el socket de Podman en lugar del de Docker:
+#   systemctl --user start podman.socket
+#   podman compose -f docker-compose.yml up -d tournament_db
+#   podman update --cpus 0.1 tournament_db
+#   DOCKER_SOCK=/run/user/$(id -u)/podman/podman.sock podman compose -f docker-compose.scale.yml up -d --build
+#
+# Para volver a una sola instancia:
+#   docker compose -f docker-compose.scale.yml down
+#   docker start tournament_api
+
+name: tournament-scale
+
+networks:
+  development:
+    name: development
+    external: true
+
+services:
+
+  traefik:
+    image: traefik:v3.6
+    container_name: tournament_traefik
+    restart: unless-stopped
+    # v3.6 o mayor: la 3.5 no habla con Docker Engine 29 (error 400 del provider docker).
+    # Sin límite de CPU, como Locust: el balanceador no es lo que se mide.
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=development
+      - --entrypoints.web.address=:8080
+    volumes:
+      # Traefik lee de Docker (o de Podman, con DOCKER_SOCK) qué réplicas existen
+      - ${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    ports:
+      - "8082:8080"
+    networks:
+      - development
+
+  tournament_api_replica:
+    build:
+      context: .
+      dockerfile: Containerfile
+    restart: unless-stopped
+    environment:
+      # Igual que tournament_api en docker-compose.yml. Cada réplica tiene su pool de 20
+      # conexiones: 3 réplicas = 60, debajo del max_connections (100) de Postgres.
+      ConnectionStrings__DefaultConnection: "Host=tournament_db;Port=5432;Database=tournament_db;Username=tournament_svc;Password=password;Maximum Pool Size=20;Timeout=5;Max Auto Prepare=20;No Reset On Close=true"
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      Metrics__Port: "9091"
+    deploy:
+      replicas: ${API_REPLICAS:-3}
+      resources:
+        limits:
+          cpus: "0.1"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.api.rule=PathPrefix(`/`)
+      - traefik.http.routers.api.entrypoints=web
+      - traefik.http.services.api.loadbalancer.server.port=8080
+    networks:
+      - development

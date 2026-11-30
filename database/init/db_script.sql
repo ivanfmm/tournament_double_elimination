@@ -31,6 +31,10 @@ GRANT UPDATE ON ALL TABLES IN SCHEMA public TO tournament_admin;
 GRANT INSERT ON ALL TABLES IN SCHEMA public TO tournament_admin;
 GRANT CREATE ON SCHEMA public TO tournament_admin;
 
+-- Estadísticas por consulta. Necesita superusuario, por eso va antes de cambiar a
+-- tournament_admin (y shared_preload_libraries=pg_stat_statements en docker-compose.yml).
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
 \connect tournament_db tournament_admin
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -58,6 +62,8 @@ CREATE TABLE TOURNAMENTS (
     deleted_at TIMESTAMPTZ DEFAULT NULL
 );
 CREATE UNIQUE INDEX tournament_unique_name_idx ON TOURNAMENTS (name) WHERE deleted_at IS NULL;
+-- ExistsByName compara lower(name); no es único a propósito.
+CREATE INDEX tournament_lower_name_live_idx ON TOURNAMENTS (lower(name)) WHERE deleted_at IS NULL;
 
 CREATE TABLE GROUPS (
     id TEXT PRIMARY KEY,
@@ -96,12 +102,32 @@ CREATE UNIQUE INDEX match_unique_bracket_key_idx ON MATCHES (tournament_id, brac
     WHERE bracket_key IS NOT NULL AND deleted_at IS NULL;
 CREATE UNIQUE INDEX match_unique_result_order_idx ON MATCHES (tournament_id, result_order)
     WHERE result_order IS NOT NULL AND deleted_at IS NULL;
+-- Partidos vivos de un torneo (los dos de arriba exigen bracket_key/result_order NOT NULL).
+CREATE INDEX match_tournament_live_idx ON MATCHES (tournament_id) WHERE deleted_at IS NULL;
 
 CREATE TABLE GROUP_TEAMS (
     group_id TEXT NOT NULL REFERENCES groups(id),
     team_id  TEXT NOT NULL REFERENCES teams(id),
     PRIMARY KEY (group_id, team_id)
 );
+
+-- last_update_date solo tenía DEFAULT (fecha de alta). Con este trigger se actualiza en
+-- cada UPDATE, así se sabe cuándo se capturó un marcador o cuándo terminó un torneo.
+CREATE OR REPLACE FUNCTION set_last_update_date() RETURNS trigger AS $$
+BEGIN
+    NEW.last_update_date := CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER teams_set_last_update BEFORE UPDATE ON TEAMS
+    FOR EACH ROW EXECUTE FUNCTION set_last_update_date();
+CREATE TRIGGER tournaments_set_last_update BEFORE UPDATE ON TOURNAMENTS
+    FOR EACH ROW EXECUTE FUNCTION set_last_update_date();
+CREATE TRIGGER groups_set_last_update BEFORE UPDATE ON GROUPS
+    FOR EACH ROW EXECUTE FUNCTION set_last_update_date();
+CREATE TRIGGER matches_set_last_update BEFORE UPDATE ON MATCHES
+    FOR EACH ROW EXECUTE FUNCTION set_last_update_date();
 
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO tournament_svc;
 GRANT DELETE ON ALL TABLES IN SCHEMA public TO tournament_svc;

@@ -78,15 +78,29 @@ export async function request(method, path, body) {
 
 const id = (value) => encodeURIComponent(value);
 
+// GET /teams y GET /tournaments van paginados (máximo 200 por página). La UI necesita la
+// lista completa (inscripción en grupos, evitar nombres repetidos), así que pide páginas
+// de 200 hasta que una traiga menos de 200 y regresa todo junto en un solo arreglo.
+const pageSize = 200;
+
+async function getAllPages(path) {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const items = await request('GET', `${path}?page=${page}&pageSize=${pageSize}`);
+    all.push(...items);
+    if (items.length < pageSize) return all;
+  }
+}
+
 export const api = {
   health: () => send('GET', '/health'),
 
-  getTeams: () => request('GET', '/teams'),
+  getTeams: () => getAllPages('/teams'),
   createTeam: (name) => request('POST', '/teams', { name }),
   updateTeam: (teamId, name) => request('PUT', `/teams/${id(teamId)}`, { name }),
   deleteTeam: (teamId) => request('DELETE', `/teams/${id(teamId)}`),
 
-  listTournaments: () => request('GET', '/tournaments'),
+  listTournaments: () => getAllPages('/tournaments'),
   getTournament: (tournamentId) => request('GET', `/tournaments/${id(tournamentId)}`),
   createTournament: (name, format) => request('POST', '/tournaments', { name, format }),
   deleteTournament: (tournamentId) => request('DELETE', `/tournaments/${id(tournamentId)}`),

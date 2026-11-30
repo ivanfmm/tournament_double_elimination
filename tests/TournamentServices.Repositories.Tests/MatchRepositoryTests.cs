@@ -44,6 +44,26 @@ public class MatchRepositoryTests
     }
 
     [Fact]
+    public async Task AddRangeAsync_SavesAllMatches()
+    {
+        var dbName = NewDbName();
+        await using (var db = NewDb(dbName))
+        {
+            var repository = new MatchRepository(db);
+            await repository.AddRangeAsync(new[]
+            {
+                new MatchBuilder().WithId("m1").WithTournamentId("tour-1").WithHomeTeam("t1").WithVisitorTeam("t2").Build(),
+                new MatchBuilder().WithId("m2").WithTournamentId("tour-1").WithHomeTeam("t3").WithVisitorTeam("t4").Build(),
+            });
+        }
+
+        await using var readDb = NewDb(dbName);
+        var saved = await new MatchRepository(readDb).GetByTournamentAsync("tour-1");
+
+        Assert.Equal(new[] { "m1", "m2" }, saved.Select(m => m.Id).OrderBy(id => id));
+    }
+
+    [Fact]
     public async Task GetByIdAsync_WhenMatchDoesNotExist_ReturnsNull()
     {
         await using var db = NewDb(NewDbName());
