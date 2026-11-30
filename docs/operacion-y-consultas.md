@@ -7,24 +7,52 @@ Si es la primera vez, sigue antes [levantar-desde-cero.md](levantar-desde-cero.m
 
 ---
 
+## 0. Dónde corre
+
+Todo corre en WSL `FedoraLinux-44` con **Podman** (`podman compose` usa `podman-compose`).
+Docker Desktop ya no se usa. Los archivos se siguen llamando `docker-compose.*.yml`, pero se
+levantan con Podman.
+
+- Clon del repo en Fedora: `~/tournament_double_elimination`. Los comandos `podman compose`
+  se corren desde ahí.
+- Contenedores: `tournament_db` (Postgres, puerto 5432) y `tournament_api` (puerto 8081 → 8080),
+  en la red `development`. Los datos de la base viven en el volumen `tournament_pgdata`.
+- WSL reenvía los puertos a Windows: http://localhost:8081, :3000, :9090 y :8089 abren desde el
+  navegador de Windows.
+
+Los bloques `bash` de esta nota van en una terminal de Fedora:
+
+```bash
+wsl -d FedoraLinux-44
+cd ~/tournament_double_elimination
+```
+
+Desde PowerShell o Git Bash en Windows también se puede, anteponiendo `wsl -d FedoraLinux-44 --`:
+
+```powershell
+wsl -d FedoraLinux-44 -- podman ps
+```
+
+---
+
 ## 1. Levantar, revisar y apagar
 
-```powershell
-docker compose -f docker-compose.yml up -d
+```bash
+podman compose -f docker-compose.yml up -d
 ```
 
-```powershell
-docker compose -f docker-compose.yml ps
+```bash
+podman compose -f docker-compose.yml ps
 ```
 
-```powershell
-curl.exe http://localhost:8081/health
+```bash
+curl http://localhost:8081/health
 ```
 
 Ver logs de la API en vivo (Ctrl+C para salir):
 
-```powershell
-docker logs -f tournament_api
+```bash
+podman logs -f tournament_api
 ```
 
 > En `appsettings.json` los logs de `Microsoft.EntityFrameworkCore` y `Microsoft.AspNetCore.Diagnostics`
@@ -34,14 +62,14 @@ docker logs -f tournament_api
 
 Si cambiaste código C#, reconstruye solo la API:
 
-```powershell
-docker compose -f docker-compose.yml up -d --build tournament_api
+```bash
+podman compose -f docker-compose.yml up -d --build tournament_api
 ```
 
 Apagar sin perder datos:
 
-```powershell
-docker compose -f docker-compose.yml stop
+```bash
+podman compose -f docker-compose.yml stop
 ```
 
 Interfaz: http://localhost:8081 · Métricas Prometheus: http://localhost:8081/metrics
@@ -49,6 +77,9 @@ Interfaz: http://localhost:8081 · Métricas Prometheus: http://localhost:8081/m
 ---
 
 ## 2. Manejar un torneo por la API (PowerShell)
+
+Este bloque se corre en **PowerShell de Windows**: le pega a `localhost:8081`, que WSL reenvía
+a la API en Fedora.
 
 Los enums viajan en `SNAKE_CASE_UPPER`: `DOUBLE_ELIMINATION`, `IN_PROGRESS`, `HOME`, etc.
 Los errores regresan `application/problem+json` con el motivo en `detail`:
@@ -111,16 +142,31 @@ Endpoints principales:
 
 ## 3. Conectarse a la base
 
+En Fedora:
+
+```bash
+podman exec -it tournament_db psql -U postgres -d tournament_db
+```
+
+Desde Windows:
+
 ```powershell
-docker exec -it tournament_db psql -U postgres -d tournament_db
+wsl -d FedoraLinux-44 -- podman exec -it tournament_db psql -U postgres -d tournament_db
 ```
 
 Dentro de `psql`: `\dt` lista las tablas, `\d matches` describe una tabla y `\q` sale.
 
-Para correr un archivo `.sql` sin entrar a la consola:
+Para correr un archivo `.sql` sin entrar a la consola (en Fedora, o en Git Bash anteponiendo
+`wsl -d FedoraLinux-44 --` a `podman`):
+
+```bash
+podman exec -i tournament_db psql -U postgres -d tournament_db < consulta.sql
+```
+
+Desde PowerShell:
 
 ```powershell
-Get-Content .\consulta.sql | docker exec -i tournament_db psql -U postgres -d tournament_db
+Get-Content .\consulta.sql | wsl -d FedoraLinux-44 -- podman exec -i tournament_db psql -U postgres -d tournament_db
 ```
 
 Usa el usuario `postgres` para consultar. La API se conecta como `tournament_svc`.
@@ -337,24 +383,34 @@ Los partidos capturados antes de esto conservan su fecha de alta.
 
 ## 6. Respaldar y restaurar
 
+En Fedora. El respaldo se copia a `C:\Users\chris\backups` (en Fedora es
+`/mnt/c/Users/chris/backups`) para que también se vea desde Windows.
+
 Respaldo:
 
-```powershell
-docker exec tournament_db pg_dump -U postgres -d tournament_db -F c -f /tmp/respaldo.dump
+```bash
+podman exec tournament_db pg_dump -U postgres -d tournament_db -F c -f /tmp/respaldo.dump
 ```
 
-```powershell
-docker cp tournament_db:/tmp/respaldo.dump .\respaldo.dump
+```bash
+mkdir -p /mnt/c/Users/chris/backups
+podman cp tournament_db:/tmp/respaldo.dump /mnt/c/Users/chris/backups/respaldo.dump
+```
+
+Revisar que el respaldo se puede leer:
+
+```bash
+podman exec tournament_db pg_restore --list /tmp/respaldo.dump | head
 ```
 
 Restaurar sobre una base existente. **Reemplaza los datos actuales:**
 
-```powershell
-docker cp .\respaldo.dump tournament_db:/tmp/respaldo.dump
+```bash
+podman cp /mnt/c/Users/chris/backups/respaldo.dump tournament_db:/tmp/respaldo.dump
 ```
 
-```powershell
-docker exec tournament_db pg_restore -U postgres -d tournament_db --clean --if-exists /tmp/respaldo.dump
+```bash
+podman exec tournament_db pg_restore -U postgres -d tournament_db --clean --if-exists /tmp/respaldo.dump
 ```
 
 ---
@@ -364,12 +420,12 @@ docker exec tournament_db pg_restore -U postgres -d tournament_db --clean --if-e
 `docker-compose.monitoring.yml` agrega cuatro contenedores sobre la red `development` del
 compose principal. Por eso se levanta **después** de la API y la base:
 
-```powershell
-docker compose -f docker-compose.yml up -d
+```bash
+podman compose -f docker-compose.yml up -d
 ```
 
-```powershell
-docker compose -f docker-compose.monitoring.yml up -d
+```bash
+podman compose -f docker-compose.monitoring.yml up -d
 ```
 
 | Herramienta | Dirección | Qué hay |
@@ -390,7 +446,7 @@ Los archivos de configuración están en `monitoring/`:
 1. Abre http://localhost:8089.
 2. Escribe el número de usuarios (por ejemplo 5) y la tasa de arranque (1 por segundo). El host
    ya viene puesto como `http://tournament_api:8080`; no lo cambies a `localhost`, porque
-   Locust corre dentro de Docker.
+   Locust corre en un contenedor de Podman, en la red `development`.
 3. Pulsa **Start** y abre Grafana para verlo en vivo.
 
 Cada usuario repite un ciclo completo: crea 32 equipos, crea un torneo de 4 grupos de 8, inscribe,
@@ -403,12 +459,12 @@ HTML y los CSV de la corrida.
 
 También se puede arrancar y detener la prueba desde la terminal:
 
-```powershell
-curl.exe -X POST http://localhost:8089/swarm -F user_count=5 -F spawn_rate=1 -F host=http://tournament_api:8080
+```bash
+curl -X POST http://localhost:8089/swarm -F user_count=5 -F spawn_rate=1 -F host=http://tournament_api:8080
 ```
 
-```powershell
-curl.exe -X POST http://localhost:8089/stop
+```bash
+curl -X POST http://localhost:8089/stop
 ```
 
 > Los datos de la prueba de carga se guardan en la misma base. Locust borra lo que crea, pero
@@ -418,17 +474,12 @@ curl.exe -X POST http://localhost:8089/stop
 ### Varias réplicas de la API (Resultado 3)
 
 `docker-compose.scale.yml` levanta 3 réplicas de la API (0.1 núcleos cada una) detrás de Traefik,
-en http://localhost:8082. Prometheus encuentra cada réplica por DNS. Primero se detiene la API de una
-sola instancia:
+en http://localhost:8082. Prometheus encuentra cada réplica por DNS.
 
-```powershell
-docker stop tournament_api
-docker compose -f docker-compose.scale.yml up -d --build
-```
-
-En Fedora con Podman, configura primero `~/.config/containers/containers.conf` (ver
-[levantar-desde-cero.md](levantar-desde-cero.md) sección 3). Traefik necesita leer el socket de
-Podman en lugar del de Docker Desktop:
+Configura primero `~/.config/containers/containers.conf` (ver
+[levantar-desde-cero.md](levantar-desde-cero.md) sección 3). Traefik lee el socket de Podman
+(`podman.socket` debe estar activo: `systemctl --user is-active podman.socket`). Después se
+detiene la API de una sola instancia:
 
 ```bash
 # podman update solo acepta un contenedor por llamada:
@@ -440,13 +491,7 @@ DOCKER_SOCK=/run/user/$(id -u)/podman/podman.sock \
   podman compose -f docker-compose.scale.yml up -d --build
 ```
 
-Para que Locust le pegue a Traefik en lugar de a `tournament_api` (en Git Bash):
-
-```bash
-API_HOST=http://traefik:8080 STRESS_CSV=r3b/stress docker compose -f docker-compose.monitoring.yml -f docker-compose.stress.yml up -d --force-recreate locust locust-worker
-```
-
-En Fedora con Podman:
+Para que Locust le pegue a Traefik en lugar de a `tournament_api`:
 
 ```bash
 API_HOST=http://traefik:8080 STRESS_CSV=r3b/stress \
@@ -455,13 +500,6 @@ API_HOST=http://traefik:8080 STRESS_CSV=r3b/stress \
 
 Para volver a una sola instancia:
 
-```powershell
-docker compose -f docker-compose.scale.yml down
-docker start tournament_api
-```
-
-En Fedora:
-
 ```bash
 podman compose -f docker-compose.scale.yml down
 podman start tournament_api
@@ -469,12 +507,12 @@ podman start tournament_api
 
 ### Apagar el monitoreo
 
-```powershell
-docker compose -f docker-compose.monitoring.yml stop
+```bash
+podman compose -f docker-compose.monitoring.yml stop
 ```
 
 Para quitarlo y borrar su historial de métricas y la configuración de Grafana (no toca la base del torneo):
 
-```powershell
-docker compose -f docker-compose.monitoring.yml down -v
+```bash
+podman compose -f docker-compose.monitoring.yml down -v
 ```
