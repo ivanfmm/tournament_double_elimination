@@ -5,6 +5,9 @@ namespace TournamentServices.Domain;
 
 public record TournamentFormat
 {
+    // Los torneos de doble eliminación son SIEMPRE de 32 equipos.
+    public const int DoubleEliminationTeamCount = 32;
+
     public int MaxTeamsPerGroup { get; }
     public int NumberOfGroups { get; }
     public TournamentType Type { get; }
@@ -25,4 +28,7 @@ public record TournamentFormat
         NumberOfGroups = numberOfGroups;
         Type = type;
     }
+
+    // Cuántos equipos caben en total en los grupos
+    public int Capacity => MaxTeamsPerGroup * NumberOfGroups;
 }

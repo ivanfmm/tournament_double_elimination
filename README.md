@@ -1,3 +1,7 @@
+> **Guías:** [levantar todo desde cero con contenedores](docs/levantar-desde-cero.md) ·
+> [operación diaria y consultas a la base](docs/operacion-y-consultas.md) (últimos campeones, ganadores, rankings,
+> y monitoreo con Grafana, Prometheus y Locust vía `docker-compose.monitoring.yml`).
+
 Como levantar el proyecto:
 
 1. En fedora crea la carpeta del proyecto y entra en ella
@@ -15,5 +19,34 @@ Como levantar el proyecto:
      Por lo general te aparece una ventana que te dice "Reopen in container" (o algo similar), y le das click. Para ello debes tener la extension de Dev containers.
 
 
-5. Ya para cuando se quieran ejecutar los endpoints y probarlos, es necesario en la terminal integrada de VS Code (ya dentro del contenedor): dotnet watch run --project Tournament.Api . Cada vez que guardes un archivo .cs se recompila solo. (ESTO NO ES NECESARIO DE TODAVIA)
+5. Ya para cuando se quieran ejecutar los endpoints y probarlos, es necesario en la terminal integrada de VS Code (ya dentro del contenedor): dotnet watch run --project src/TournamentServices.Api . Cada vez que guardes un archivo .cs se recompila solo. (ESTO NO ES NECESARIO DE TODAVIA)
 
+
+## Interfaz web
+
+La API también sirve una interfaz para recorrer un torneo de doble eliminación
+como lo haría un usuario. Vive en `src/TournamentServices.Api/wwwroot/` (HTML,
+CSS y JavaScript sin librerías ni paso de compilación).
+
+1. Levanta la API como siempre (`dotnet watch run --project src/TournamentServices.Api`
+   dentro del dev container).
+2. Abre http://localhost:8081 (o http://localhost:5075 si corres `dotnet` fuera del contenedor).
+3. Flujo:
+   - **Equipos:** crea equipos o pulsa "Generar equipos de ejemplo" (8, 16 o 32).
+   - **Torneo:** crea un torneo; siempre es de 32 equipos (4 grupos de 8). Selecciona
+     los 32 equipos, pulsa "Inscribir equipos" y luego "Iniciar torneo".
+   - **Bracket:** haz clic en un partido pendiente para capturar el marcador.
+     "Simular ronda" y "Simular todo" reportan marcadores al azar para demos.
+
+Los cambios a los archivos de `wwwroot/` se ven al recargar la página, sin reiniciar la API.
+
+En doble eliminación los grupos sólo sirven para inscribir equipos: al iniciar,
+todos se sortean juntos. La estructura del bracket que dibuja la interfaz
+(`wwwroot/js/bracket-layout.js`) replica la lógica de
+`Domain/Brackets/DoubleEliminationBracket.cs`; si se cambia una, hay que cambiar la otra.
+
+## Ingress con Traefik
+
+Para entrar a la API por un Ingress (Traefik, host `tournaments.local:8080`) en
+lugar del NodePort directo, sigue [docs/ingress.md](docs/ingress.md). Usa
+`kind-traefik.yml` para crear el cluster y los archivos de `kubernetes/traefik/`.

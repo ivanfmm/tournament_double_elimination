@@ -5,43 +5,46 @@ namespace TournamentServices.Repositories;
 public class TournamentRepository : ITournamentRepository
 {
     private readonly TournamentDbContext _context;
+    private readonly IGroupRepository _groupRepository;
 
-    public TournamentRepository(TournamentDbContext context)
+    public TournamentRepository(TournamentDbContext context,  IGroupRepository groupRepository)
     {
         _context = context;
+        _groupRepository = groupRepository;
     }
 
     public async Task<Tournament?> GetByIdAsync(string id)
     {
-        var tournament = await _context.Tournaments
+        return await _context.Tournaments
             .AsNoTracking()
             .FirstOrDefaultAsync(t => t.Id == id);
+    }
 
-        if (tournament is null)
-        {
-            return null;
-        }
+    public async Task<Tournament?> GetByIdWithDetailsAsync(string id)
+    {
+        var tournament = await GetByIdAsync(id);
+        if (tournament is null) return null;
 
-        var groups = await _context.Groups
-            .AsNoTracking()
-            .Where(g => g.TournamentId == id)
-            .ToListAsync();
+        tournament.Groups.AddRange(await _groupRepository.GetByTournamentAsync(id));
 
         var matches = await _context.Matches
             .AsNoTracking()
             .Where(m => m.TournamentId == id)
             .ToListAsync();
-
-        tournament.Groups.AddRange(groups);
         tournament.Matches.AddRange(matches);
 
         return tournament;
     }
 
-    public async Task<IReadOnlyList<Tournament>> GetAllAsync()
+    // deleted_at IS NULL lo pone el query filter. Se ordena solo por name: es único entre
+    // filas vivas y así Postgres recorre el índice parcial tournament_unique_name_idx.
+    public async Task<IReadOnlyList<Tournament>> GetPageAsync(int skip, int take)
     {
         return await _context.Tournaments
             .AsNoTracking()
+            .OrderBy(t => t.Name)
+            .Skip(skip)
+            .Take(take)
             .ToListAsync();
     }
 
@@ -58,23 +61,33 @@ public class TournamentRepository : ITournamentRepository
         await _context.SaveChangesAsync();
     }
 
+    // Soft delete, igual que equipos, grupos y partidos. Antes era un borrado
+    // real y chocaba con la llave foranea de los grupos ya marcados con
+    // deleted_at. Los grupos y partidos los marca TournamentDelegate.
     public async Task<bool> DeleteAsync(string id)
     {
-        var tournament = await _context.Tournaments.FindAsync(id);
+        int rowsAffected = await _context.Tournaments
+            .Where(t => t.Id == id)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(t => EF.Property<DateTime?>(t, "deleted_at"), DateTime.UtcNow));
 
-        if (tournament is null)
-        {
-            return false;
-        }
+        return rowsAffected > 0;
+    }
 
-        var groups = await _context.Groups.Where(g => g.TournamentId == id).ToListAsync();
-        var matches = await _context.Matches.Where(m => m.TournamentId == id).ToListAsync();
+    // Bloquea la fila del torneo: otra transacción (de esta u otra réplica de la API)
+    // que pida el mismo torneo espera aquí hasta el COMMIT. InMemory no tiene candados.
+    public async Task LockAsync(string id)
+    {
+        if (!_context.Database.IsRelational()) return;
 
-        _context.Groups.RemoveRange(groups);
-        _context.Matches.RemoveRange(matches);
-        _context.Tournaments.Remove(tournament);
+        await _context.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM tournaments WHERE id = {id} FOR UPDATE");
+    }
 
-        await _context.SaveChangesAsync();
-        return true;
+    public async Task<bool> ExistsByNameAsync(string name)
+    {
+        var normalized = name.Trim().ToLower();
+        return await _context.Tournaments
+            .AnyAsync(t => t.Name.ToLower() == normalized);
     }
 }
